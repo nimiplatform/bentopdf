@@ -19,7 +19,9 @@ function resolveWasmUrl() {
   }
   const resolve = import.meta.resolve;
   if (typeof resolve !== 'function') return null;
-  return new URL(resolve('bentopdf-pdfium/editcore.wasm')).pathname;
+  return decodeURIComponent(
+    new URL(resolve('bentopdf-pdfium/editcore.wasm')).pathname
+  ).replace(/^\/([A-Za-z]:\/)/, '$1');
 }
 
 const wasmUrl = resolveWasmUrl();

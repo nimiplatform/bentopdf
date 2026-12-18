@@ -4,10 +4,22 @@
   "version": "2.8.12",
   "license": "AGPL-3.0-only",
   "type": "module",
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "scripts": {
-    "predev": "node scripts/generate-blog.mjs && node scripts/generate-static-tool-links.mjs",
-    "dev": "vite",
-    "build": "node scripts/generate-blog.mjs && node scripts/generate-static-tool-links.mjs && tsc && vite build && node scripts/enhance-seo-pages.mjs && NODE_OPTIONS='--max-old-space-size=3072' node scripts/generate-i18n-pages.mjs && node scripts/generate-sitemap.mjs && node scripts/generate-security-headers.mjs && node scripts/apply-indexing-policy.mjs && node scripts/compress-static-assets.mjs && node scripts/seo-audit.mjs",
+    "dev": "nimi-app dev --shell electron",
+    "dev:web": "vite --host 127.0.0.1 --port 4403 --strictPort",
+    "dev:upstream": "node scripts/generate-blog.mjs && node scripts/generate-static-tool-links.mjs && vite",
+    "build": "tsc --noEmit && vite build",
+    "build:web": "tsc --noEmit && vite build --mode web",
+    "build:web-release": "tsc --noEmit && vite build --mode web-release",
+    "build:upstream": "node scripts/generate-blog.mjs && node scripts/generate-static-tool-links.mjs && tsc && vite build && node scripts/enhance-seo-pages.mjs && NODE_OPTIONS='--max-old-space-size=3072' node scripts/generate-i18n-pages.mjs && node scripts/generate-sitemap.mjs && node scripts/generate-security-headers.mjs && node scripts/apply-indexing-policy.mjs && node scripts/compress-static-assets.mjs && node scripts/seo-audit.mjs",
+    "check": "nimi-app check",
+    "sync": "nimi-app sync",
+    "pack": "nimi-app pack",
+    "test:app": "vitest run",
     "seo-audit": "node scripts/seo-audit.mjs",
     "build:with-docs": "INCLUDE_DOCS=true npm run build && npm run docs:build && node scripts/include-docs-in-dist.js && node scripts/apply-indexing-policy.mjs && node scripts/compress-static-assets.mjs",
     "build:gzip": "COMPRESSION_MODE=g npm run build",
@@ -40,7 +52,9 @@
     "security:codeql:quick": "codeql database analyze ./codeql-db --format=csv --output=codeql-results.csv --threads=0 codeql/javascript-queries:codeql-suites/javascript-security-extended.qls",
     "security:patterns": "node scripts/security-patterns-check.mjs",
     "security:audit": "npm audit --audit-level=high && npm run lint:security && npm run security:patterns",
-    "prepare": "husky"
+    "prepare": "husky",
+    "dev:shell": "nimi-app dev",
+    "dev:renderer": "vite --host 127.0.0.1 --port 4403 --strictPort"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -65,12 +79,14 @@
     "prettier": "^3.8.1",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.56.1",
-    "vite": "^8.3.6",
+    "vite": "^8.4.2",
     "vite-plugin-handlebars": "^2.0.0",
     "vite-plugin-node-polyfills": "^0.26.0",
     "vitepress": "^1.6.4",
     "vitest": "^4.0.18",
-    "vue": "^3.5.29"
+    "vue": "^3.5.29",
+    "@nimiplatform/app-tools": "^0.17.0",
+    "@nimiplatform/nimi-coding": "^0.7.1"
   },
   "dependencies": {
     "@fontsource/cedarville-cursive": "^5.2.7",
@@ -147,7 +163,9 @@
     "vite-plugin-static-copy": "^3.2.0",
     "wasm-vips": "^0.0.17",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
-    "zgapdfsigner": "^2.7.5"
+    "zgapdfsigner": "^2.7.5",
+    "@nimiplatform/sdk": "^0.26.0",
+    "@nimiplatform/app-shell": "^0.26.0"
   },
   "lint-staged": {
     "*.{js,ts,mjs,cjs}": [

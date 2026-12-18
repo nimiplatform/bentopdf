@@ -3,6 +3,17 @@ const baseCategories = [
   {
     name: 'Popular Tools',
     tools: [
+      ...(typeof __NIMI_MODE__ !== 'undefined' && __NIMI_MODE__
+        ? [
+            {
+              href: '?tool=ai-assistant',
+              name: 'AI PDF Assistant',
+              icon: 'ph-sparkle',
+              subtitle:
+                'Summarize, extract structured tables, translate, OCR scans, and ask page-cited questions via Nimi AI.',
+            },
+          ]
+        : []),
       {
         href: import.meta.env.BASE_URL + 'edit-pdf-text.html',
         name: 'Edit PDF Text',
@@ -838,14 +849,22 @@ const baseCategories = [
 ];
 
 const getToolIdFromHref = (href: string): string => {
-  const match = href.match(/\/([^/]+)\.html$/);
+  const queryMatch = href.match(/[?&]tool=([a-z0-9-]+)/i);
+  if (queryMatch) return queryMatch[1];
+  const match = href.match(/(?:^|\/)([^/?#]+)\.html$/);
   return match?.[1] ?? href;
 };
 
+const isNimiMode = typeof __NIMI_MODE__ !== 'undefined' && __NIMI_MODE__;
+
 export const categories = baseCategories.map((category) => ({
   ...category,
-  tools: category.tools.map((tool) => ({
-    ...tool,
-    id: getToolIdFromHref(tool.href),
-  })),
+  tools: category.tools.map((tool) => {
+    const id = getToolIdFromHref(tool.href);
+    return {
+      ...tool,
+      id,
+      href: isNimiMode ? `?tool=${id}` : tool.href,
+    };
+  }),
 }));

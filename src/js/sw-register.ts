@@ -8,8 +8,9 @@
 
 import { trText } from './i18n/i18n';
 
-// Skip service worker registration in development mode
+// Skip service worker registration in development mode or Nimi carrier builds
 const isDevelopment =
+  (typeof __NIMI_MODE__ !== 'undefined' && __NIMI_MODE__) ||
   window.location.hostname === 'localhost' ||
   window.location.hostname === '127.0.0.1' ||
   window.location.port !== '';

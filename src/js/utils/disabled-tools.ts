@@ -11,7 +11,9 @@ function normalizeToolId(toolId: string): string {
 }
 
 const disabledToolsSet = new Set<string>(
-  __DISABLED_TOOLS__.map(normalizeToolId)
+  (typeof __DISABLED_TOOLS__ !== 'undefined' ? __DISABLED_TOOLS__ : []).map(
+    normalizeToolId
+  )
 );
 let runtimeConfigLoaded = false;
 let editorDisabledCategories: string[] = [];
@@ -54,6 +56,10 @@ export function isToolDisabled(toolId: string): boolean {
 }
 
 export function getToolIdFromPath(): string | null {
+  const queryTool = new URLSearchParams(window.location.search).get('tool');
+  if (queryTool && /^[a-z0-9-]+$/i.test(queryTool)) {
+    return queryTool;
+  }
   const path = window.location.pathname;
   const withExt = path.match(/\/([^/]+)\.html$/);
   if (withExt) return withExt[1];

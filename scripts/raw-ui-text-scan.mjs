@@ -128,7 +128,8 @@ function rawHtmlText(node) {
 export function scanRawUiText(root = SOURCE_ROOT) {
   const findings = [];
   for (const file of sourceFiles(root)) {
-    if (EXEMPT_FILES.has(path.relative(root, file))) continue;
+    if (EXEMPT_FILES.has(path.relative(root, file).replace(/\\/g, '/')))
+      continue;
     const source = fs.readFileSync(file, 'utf8');
     const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
     const report = (node, kind) => {

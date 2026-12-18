@@ -31,6 +31,13 @@
 
 **BentoPDF** is a powerful, privacy-first, client-side PDF toolkit that is self-hostable and allows you to manipulate, edit, merge, and process PDF files directly in your browser. No server-side processing is required, ensuring your files remain secure and private.
 
+> **Nimi App Adaptation (`io.github.nimiplatform.bentopdf`)**
+>
+> - **Upstream:** [alam00000/bentopdf](https://github.com/alam00000/bentopdf) (baseline commit `892157b8dc042c5b27b67604aea842cac3ca20fb`, AGPL-3.0-only — `LICENSE` preserved intact)
+> - **Carriers:** `managed-web` (Desktop universal `.nimiapp`) and `web` (Hosted Web SPA, `public_slug: bentopdf`) with `guest-preview` cold-open access
+> - **Added Capabilities:** First-class **Nimi AI PDF Assistant** (`main`: `text.generate` streaming summary, structured data/table extraction, bilingual translation, grounded `[p.N]` Q&A; `ocr`: optional `document.ocr` for scanned PDF pages), isolated Nimi PC Runtime storage for saved AI analysis notes (`scope.client.storage`), and a self-contained single-page build (`<= 64 MiB` unpacked) keeping 100+ local PDF tools working cleanly offline.
+> - **User Guide:** See [NIMI_APP.md](./NIMI_APP.md) and [NIMI_APP.zh.md](./NIMI_APP.zh.md).
+
 [![Docker Downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Falam00000%2Fbentopdf%2Fbadges%2Fdocker-downloads.json&cacheSeconds=3600)](https://github.com/alam00000/bentopdf/pkgs/container/bentopdf-simple) ![GitHub Stars](https://img.shields.io/github/stars/alam00000/bentopdf?style=social)
 
 ![BentoPDF Tools](public/images/bentopdf-tools.png)

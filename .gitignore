@@ -9,7 +9,10 @@ lerna-debug.log*
 
 node_modules
 dist
+dist-web
 dist-ssr
+.vite
+.nimi/local/
 *.local
 .npm-cache
 .env
@@ -61,3 +64,6 @@ bentopdf-pymupdf-wasm/
 /security-headers-docs.conf
 /dist-*.zip
 /docs/.vitepress/cache/
+
+**/.vite/
+

@@ -1,0 +1,58 @@
+schema_version: 2
+app_id: io.github.nimiplatform.bentopdf
+profile: standalone
+manifest_role: submitted-input
+carriers:
+  - managed-web
+  - web
+locales:
+  en:
+    display_name: BentoPDF
+    summary: Privacy-first local PDF toolkit with 100+ client-side PDF tools and an on-demand Nimi AI PDF Assistant with OCR.
+  zh:
+    display_name: BentoPDF
+    summary: 隐私优先的本地 PDF 工具箱，内置百余款客户端 PDF 工具，并集成按需调用的 Nimi AI PDF 助手与 OCR 识别。
+surface_tone: auto
+access_mode: guest-preview
+public_slug: bentopdf
+routing_mode: spa
+app_access:
+  - runtime.consume
+ai_slots:
+  - slot_id: main
+    capability_contract: text.generate
+    label: AI PDF Assistant
+    description: Summarizes PDFs, extracts structured data and tables, translates content, and answers grounded questions over local PDF text.
+    required: true
+  - slot_id: ocr
+    capability_contract: document.ocr
+    label: Scanned PDF OCR
+    description: Optional Nimi local or cloud OCR model for recognizing text from scanned PDF pages when embedded text is missing.
+    required: false
+remote_access:
+  mode: direct
+storage_policy:
+  kind: nimi-mediated-default
+build:
+  output_dir: dist/renderer
+  build_command: pnpm run build
+  test_command: pnpm run test:app
+  targets:
+    desktop-universal:
+      payload_path: dist/renderer
+      runtime_entry: payload/index.html
+      build_command: pnpm run build
+    web:
+      payload_path: dist-web
+      runtime_entry: payload/index.html
+      build_command: pnpm run build:web
+local_development:
+  electron:
+    renderer_origin: http://127.0.0.1:4403
+  web:
+    command: pnpm run dev:web
+    local_port: 4403
+metadata:
+  icon: assets/icon.png
+  homepage_url: https://github.com/nimiplatform/bentopdf
+  support_url: https://github.com/nimiplatform/bentopdf/issues

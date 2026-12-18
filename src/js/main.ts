@@ -48,6 +48,7 @@ declare const __BRAND_NAME__: string;
 const adsSection = document.getElementById('ads-section');
 if (
   adsSection &&
+  !(typeof __NIMI_MODE__ !== 'undefined' && __NIMI_MODE__) &&
   (['bentopdf.com', 'www.bentopdf.com'].includes(window.location.hostname) ||
     import.meta.env.DEV)
 ) {
@@ -792,7 +793,19 @@ const init = async () => {
       const favoriteButton = (event.target as Element).closest<HTMLElement>(
         '.tool-fav-btn'
       );
-      if (favoriteButton) toggleFavorite(favoriteButton);
+      if (favoriteButton) {
+        toggleFavorite(favoriteButton);
+        return;
+      }
+      if (typeof __NIMI_MODE__ !== 'undefined' && __NIMI_MODE__) {
+        const anchor = (event.target as Element).closest<HTMLAnchorElement>(
+          'a.tool-card'
+        );
+        if (anchor && anchor.getAttribute('href') === '?tool=ai-assistant') {
+          event.preventDefault();
+          window.dispatchEvent(new CustomEvent('nimi:open-ai-assistant'));
+        }
+      }
     });
 
     let pressTimer = 0;
@@ -975,6 +988,7 @@ const init = async () => {
 
   if (
     githubStarsElements.some((el) => el) &&
+    !(typeof __NIMI_MODE__ !== 'undefined' && __NIMI_MODE__) &&
     !__SIMPLE_MODE__ &&
     !__DISABLE_GITHUB_STARS__
   ) {
@@ -1353,6 +1367,8 @@ const init = async () => {
   function getToolId(tool: { id?: string; href?: string }): string {
     if (tool.id) return tool.id;
     if (tool.href) {
+      const queryMatch = tool.href.match(/[?&]tool=([a-z0-9-]+)/i);
+      if (queryMatch) return queryMatch[1];
       const match = tool.href.match(/\/([^/]+)\.html$/);
       return match ? match[1] : tool.href;
     }

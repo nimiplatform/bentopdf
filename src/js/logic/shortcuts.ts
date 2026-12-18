@@ -12,6 +12,8 @@ export class ShortcutsManager {
   private static getToolId(tool: ToolEntry): string {
     if (tool.id) return tool.id;
     if (tool.href) {
+      const queryMatch = tool.href.match(/[?&]tool=([a-z0-9-]+)/i);
+      if (queryMatch) return queryMatch[1];
       // Extract filename without extension from href
       const match = tool.href.match(/\/([^/]+)\.html$/);
       return match ? match[1] : tool.href;

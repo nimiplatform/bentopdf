@@ -1,6 +1,6 @@
 import i18next from 'i18next';
 import HttpBackend from 'i18next-http-backend';
-import { setStoredItem } from '../utils/safe-storage.js';
+import { getStoredItem, setStoredItem } from '../utils/safe-storage.js';
 import { fillPlaceholders } from './placeholders.js';
 import enCommon from '../../../public/locales/en/common.json';
 import enTools from '../../../public/locales/en/tools.json';
@@ -87,6 +87,25 @@ export const getLanguageFromUrl = (): SupportedLanguage => {
     supportedLanguages.includes(langMatch[1] as SupportedLanguage)
   ) {
     return langMatch[1] as SupportedLanguage;
+  }
+
+  if (typeof __NIMI_MODE__ !== 'undefined' && __NIMI_MODE__) {
+    const stored = getStoredItem(LANGUAGE_CHOICE_KEY);
+    if (stored && supportedLanguages.includes(stored as SupportedLanguage)) {
+      return stored as SupportedLanguage;
+    }
+    if (typeof navigator !== 'undefined') {
+      const preferred = navigator.languages || [navigator.language];
+      for (const raw of preferred) {
+        if (!raw) continue;
+        const lower = raw.toLowerCase();
+        if (/^zh-(tw|hk|mo|hant)/.test(lower)) return 'zh-TW';
+        const primary = lower.split('-')[0];
+        if (supportedLanguages.includes(primary as SupportedLanguage)) {
+          return primary as SupportedLanguage;
+        }
+      }
+    }
   }
 
   return 'en';
@@ -205,6 +224,11 @@ export const changeLanguage = (lang: SupportedLanguage): void => {
   if (!supportedLanguages.includes(lang)) return;
   setStoredItem(LANGUAGE_CHOICE_KEY, lang);
 
+  if (typeof __NIMI_MODE__ !== 'undefined' && __NIMI_MODE__) {
+    window.location.reload();
+    return;
+  }
+
   const basePath = import.meta.env.BASE_URL.replace(/\/$/, '');
   let relativePath = window.location.pathname;
 
@@ -288,6 +312,7 @@ export const applyTranslations = (): void => {
 };
 
 export const rewriteLinks = (): void => {
+  if (typeof __NIMI_MODE__ !== 'undefined' && __NIMI_MODE__) return;
   const currentLang = getLanguageFromUrl();
   if (currentLang === 'en') return;
 

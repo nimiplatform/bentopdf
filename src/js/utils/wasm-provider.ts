@@ -19,6 +19,23 @@ function envOrDefault(envVar: string | undefined, fallback: string): string {
   return envVar || fallback;
 }
 
+function resolveLocalCpdfDefault(): string {
+  if (
+    typeof __NIMI_MODE__ !== 'undefined' &&
+    __NIMI_MODE__ &&
+    typeof window !== 'undefined' &&
+    window.location?.href
+  ) {
+    try {
+      return new URL(import.meta.env.BASE_URL || './', window.location.href)
+        .href;
+    } catch {
+      return CDN_DEFAULTS.cpdf;
+    }
+  }
+  return CDN_DEFAULTS.cpdf;
+}
+
 const ENV_DEFAULTS: Record<WasmPackage, string> = {
   pymupdf: envOrDefault(
     import.meta.env.VITE_WASM_PYMUPDF_URL,
@@ -28,7 +45,10 @@ const ENV_DEFAULTS: Record<WasmPackage, string> = {
     import.meta.env.VITE_WASM_GS_URL,
     CDN_DEFAULTS.ghostscript
   ),
-  cpdf: envOrDefault(import.meta.env.VITE_WASM_CPDF_URL, CDN_DEFAULTS.cpdf),
+  cpdf: envOrDefault(
+    import.meta.env.VITE_WASM_CPDF_URL,
+    resolveLocalCpdfDefault()
+  ),
 };
 
 function hostnameOf(url: string): string | null {
