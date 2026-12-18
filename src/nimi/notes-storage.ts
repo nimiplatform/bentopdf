@@ -1,6 +1,10 @@
-import type { NimiAppScope } from '@nimiplatform/app-shell';
+import type {
+  NimiAppScope,
+  NimiScopeChangeReason,
+} from '@nimiplatform/app-shell';
+import { isNimiStorageNotFoundError } from '@nimiplatform/sdk/app';
 import type { NimiJsonValue } from '@nimiplatform/sdk/contracts';
-import type { PdfAiTaskMode } from './runtime-bridge.js';
+import { isTransientScopeLoss, type PdfAiTaskMode } from './runtime-bridge.js';
 
 export const NIMI_NOTES_STORAGE_PATH = 'bentopdf/ai-notes-v1.json';
 export const GUEST_NOTES_STORAGE_KEY = 'bentopdf:guest:ai-notes';
@@ -26,34 +30,18 @@ interface NotesEnvelope {
   readonly notes: PdfAnalysisNote[];
 }
 
-export type StorageSyncMode = 'guest' | 'connected';
+export type StorageSyncMode = 'local' | 'connected' | 'retained';
 
 export interface NotesStoreSnapshot {
   readonly mode: StorageSyncMode;
   readonly viewKey: string | null;
   readonly notes: readonly PdfAnalysisNote[];
-  readonly pendingGuestNotesCount: number;
   readonly lastSyncError: string | null;
 }
 
-function isNotFoundError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
-  const record = error as {
-    code?: unknown;
-    reasonCode?: unknown;
-    status?: unknown;
-    message?: unknown;
-  };
-  const combined =
-    `${String(record.code ?? '')} ${String(record.reasonCode ?? '')} ${String(record.message ?? '')}`.toLowerCase();
-  return (
-    record.status === 404 ||
-    combined.includes('not-found') ||
-    combined.includes('not_found') ||
-    combined.includes('not found') ||
-    combined.includes('enoent') ||
-    combined.includes('missing')
-  );
+export interface SetScopeOptions {
+  readonly retained?: boolean;
+  readonly reason?: NimiScopeChangeReason;
 }
 
 function sanitizeNote(raw: unknown): PdfAnalysisNote | null {
@@ -175,12 +163,13 @@ function clearGuestNotesFromLocalStorage(): void {
 }
 
 /**
- * Manages BentoPDF AI analysis notes with strict isolation between Guest local
+ * Manages BentoPDF AI analysis notes with strict isolation between local browser
  * drafts and authenticated Nimi PC Runtime managed storage (`scope.client.storage`).
  *
- * - Guest drafts never silently merge into an authenticated Nimi PC account.
- * - Sign-out, revocation, or account switch immediately clears authenticated
- *   in-memory state.
+ * - Local drafts never silently merge into an authenticated Nimi PC account.
+ * - Transient disconnects preserve retained in-memory notes and local drafts;
+ *   only explicit sign-out, revocation, or account switch clears private Nimi PC
+ *   in-memory caches.
  * - Never claims a note is saved to Nimi PC without confirmed `writeJson`.
  */
 export class PdfNotesStore {
@@ -189,7 +178,6 @@ export class PdfNotesStore {
   private authenticatedNotes: PdfAnalysisNote[] = [];
   private guestNotes: PdfAnalysisNote[] = readGuestNotesFromLocalStorage();
   private lastSyncError: string | null = null;
-  private guestImportDismissedForViewKey: string | null = null;
   private readonly listeners = new Set<() => void>();
 
   subscribe(listener: () => void): () => void {
@@ -209,31 +197,59 @@ export class PdfNotesStore {
     }
   }
 
+  hasLiveScope(): boolean {
+    return this.scope !== null && !this.scope.signal.aborted;
+  }
+
+  isRetainedAccount(): boolean {
+    return !this.hasLiveScope() && this.viewKey !== null;
+  }
+
   getSnapshot(): NotesStoreSnapshot {
-    const connected = this.scope !== null && !this.scope.signal.aborted;
-    const pendingGuestNotesCount =
-      connected && this.guestImportDismissedForViewKey !== this.viewKey
-        ? this.guestNotes.length
-        : 0;
+    const connected = this.hasLiveScope();
+    if (connected) {
+      return {
+        mode: 'connected',
+        viewKey: this.viewKey,
+        notes: [...this.authenticatedNotes],
+        lastSyncError: this.lastSyncError,
+      };
+    }
+    if (this.viewKey !== null) {
+      return {
+        mode: 'retained',
+        viewKey: this.viewKey,
+        notes: [...this.authenticatedNotes],
+        lastSyncError: this.lastSyncError,
+      };
+    }
     return {
-      mode: connected ? 'connected' : 'guest',
-      viewKey: connected ? this.viewKey : null,
-      notes: connected ? [...this.authenticatedNotes] : [...this.guestNotes],
-      pendingGuestNotesCount,
+      mode: 'local',
+      viewKey: null,
+      notes: [...this.guestNotes],
       lastSyncError: this.lastSyncError,
     };
   }
 
   /**
    * Synchronizes store state with the active Nimi scope.
-   * Passing `null` (sign-out / disconnect / revocation) immediately clears
-   * authenticated in-memory caches while keeping guest drafts isolated.
+   *
+   * - Transient disconnects (`retained: true` or `reason: 'transient-disconnect'`)
+   *   detach the dead scope handle WITHOUT wiping retained notes or local drafts.
+   * - Explicit sign-out, revocation, or manual disconnect clears private Nimi PC
+   *   in-memory caches while keeping local drafts intact.
    */
   async setScope(
     nextScope: NimiAppScope | null,
-    nextViewKey: string | null
+    nextViewKey: string | null,
+    options?: SetScopeOptions
   ): Promise<void> {
     if (!nextScope || nextScope.signal.aborted) {
+      if (isTransientScopeLoss(options)) {
+        this.scope = null;
+        this.emit();
+        return;
+      }
       this.purgeAuthenticatedCache();
       this.guestNotes = readGuestNotesFromLocalStorage();
       this.emit();
@@ -261,7 +277,7 @@ export class PdfNotesStore {
       this.authenticatedNotes = parseEnvelope(doc.value);
     } catch (error) {
       if (this.scope !== nextScope || nextScope.signal.aborted) return;
-      if (isNotFoundError(error)) {
+      if (isNimiStorageNotFoundError(error)) {
         this.authenticatedNotes = [];
       } else {
         this.lastSyncError =
@@ -273,13 +289,12 @@ export class PdfNotesStore {
     this.emit();
   }
 
-  /** Immediately clears authenticated in-memory notes (called on sign-out/revocation). */
+  /** Immediately clears authenticated in-memory notes (called on explicit sign-out/revocation). */
   purgeAuthenticatedCache(): void {
     this.scope = null;
     this.viewKey = null;
     this.authenticatedNotes = [];
     this.lastSyncError = null;
-    this.guestImportDismissedForViewKey = null;
   }
 
   async saveNote(input: {
@@ -291,7 +306,7 @@ export class PdfNotesStore {
     readonly content: string;
     readonly modelName?: string;
   }): Promise<{
-    readonly savedTo: StorageSyncMode;
+    readonly savedTo: 'local' | 'connected';
     readonly note: PdfAnalysisNote;
   }> {
     const now = new Date().toISOString();
@@ -332,7 +347,7 @@ export class PdfNotesStore {
     this.guestNotes = nextGuest;
     writeGuestNotesToLocalStorage(nextGuest);
     this.emit();
-    return { savedTo: 'guest', note };
+    return { savedTo: 'local', note };
   }
 
   async deleteNote(noteId: string): Promise<void> {
@@ -341,7 +356,13 @@ export class PdfNotesStore {
         (item) => item.id !== noteId
       );
       if (nextNotes.length === 0) {
-        await this.scope.client.storage.removeJson(NIMI_NOTES_STORAGE_PATH);
+        try {
+          await this.scope.client.storage.removeJson(NIMI_NOTES_STORAGE_PATH);
+        } catch (error) {
+          if (!isNimiStorageNotFoundError(error)) {
+            throw error;
+          }
+        }
       } else {
         await this.writeAuthenticatedNotes(this.scope, nextNotes);
       }
@@ -351,39 +372,19 @@ export class PdfNotesStore {
       return;
     }
 
+    if (this.viewKey !== null) {
+      return;
+    }
+
     this.guestNotes = this.guestNotes.filter((item) => item.id !== noteId);
     writeGuestNotesToLocalStorage(this.guestNotes);
     this.emit();
   }
 
-  /** Explicitly imports isolated guest drafts into the connected Nimi PC account. */
-  async importGuestNotesToConnectedAccount(): Promise<number> {
-    if (!this.scope || this.scope.signal.aborted) {
-      throw new Error('Cannot import guest notes while disconnected.');
-    }
-    const pending = [...this.guestNotes];
-    if (pending.length === 0) return 0;
-
-    const existingIds = new Set(this.authenticatedNotes.map((item) => item.id));
-    const merged = trimNotesToBudget([
-      ...this.authenticatedNotes,
-      ...pending.filter((item) => !existingIds.has(item.id)),
-    ]);
-    await this.writeAuthenticatedNotes(this.scope, merged);
-    this.authenticatedNotes = merged;
+  /** Explicitly clears local browser drafts if requested programmatically. */
+  clearLocalDrafts(): void {
     this.guestNotes = [];
     clearGuestNotesFromLocalStorage();
-    this.guestImportDismissedForViewKey = this.viewKey;
-    this.lastSyncError = null;
-    this.emit();
-    return pending.length;
-  }
-
-  /** Explicitly discards isolated guest drafts without importing them. */
-  discardGuestNotes(): void {
-    this.guestNotes = [];
-    clearGuestNotesFromLocalStorage();
-    this.guestImportDismissedForViewKey = this.viewKey;
     this.emit();
   }
 

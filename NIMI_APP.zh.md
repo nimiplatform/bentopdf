@@ -19,9 +19,9 @@ BentoPDF 是一款面向 Nimi 桌面端与 Hosted Web 的隐私优先本地 PDF 
 
 - **本地 PDF 处理：** 常规 PDF 工具均在浏览器内通过 WebAssembly 与 JavaScript 本地运行，原始 PDF 不会上传至第三方云端服务器。
 - **AI 与 OCR 调用：** 仅在你主动触发 AI 分析或 Nimi OCR 时，将当前选中提取的文本或页面图像经由你连接的 Nimi Runtime 发送给所选的本地或云端模型。
-- **本地访客草稿模式（未连接 Nimi）：** 保存的 AI 分析笔记仅存在浏览器隔离的访客区（`bentopdf:guest:ai-notes`），**不会同步到 Nimi PC**；你可随时导出为 Markdown（`.md`）或纯文本（`.txt`）。
-- **已连接 Nimi PC 模式：** AI 分析笔记保存在账号隔离的 Nimi Runtime 托管存储（`bentopdf/ai-notes-v1.json`）中。登录连接后若检测到未登录前创建的非空访客笔记，应用会显式询问一次**导入到当前 Nimi PC**或**丢弃访客草稿**，绝不静默合并。
-- **退出登录、撤权或切换账号：** 立即中止所有在途的 AI 流式输出与 OCR 任务，并清空已登录状态的内存缓存。
+- **本地浏览器草稿（离线或连接 Nimi 前）：** 保存的分析笔记仅存在本地浏览器隔离存储（`bentopdf:guest:ai-notes`）中，绝不会静默合并到你的 Nimi PC 账号；你也可以随时导出为 Markdown（`.md`）或纯文本（`.txt`）。
+- **Nimi PC 托管存储：** 连接后保存的分析笔记持久化在账号隔离的 Nimi Runtime 托管存储（`bentopdf/ai-notes-v1.json`）中，你可以随时通过**从 Nimi PC 打开**或**保存笔记**按需读写。
+- **断连、退出登录与撤权：** 临时断连仅中止在途 AI 流式输出与 OCR 任务，完整保留当前打开的 PDF、生成结果与笔记状态；显式退出登录、撤权或切换账号时会中止在途任务并清空已登录状态的内存笔记缓存。
 
 ## 已知限制
 

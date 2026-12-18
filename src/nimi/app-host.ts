@@ -268,14 +268,16 @@ async function bootHomeAndAiWorkspace(startOnAi: boolean): Promise<void> {
 export async function bootstrapBentoPdfNimiApp(): Promise<void> {
   // Always observe <nimi-shell> passively: NEVER auto-prompts or opens Nimi Center on startup.
   observeNimiShellPassive({
-    onScopeChange: (scope, viewKey) => {
-      void notesStore.setScope(scope, viewKey);
+    onScopeChange: ({ scope, viewKey, retained, reason }) => {
+      void notesStore.setScope(scope, viewKey, { retained, reason });
     },
     onRevoked: () => {
       notesStore.purgeAuthenticatedCache();
     },
-    onDisconnected: () => {
-      notesStore.purgeAuthenticatedCache();
+    onDisconnected: ({ manual, retained }) => {
+      if (!retained || manual) {
+        notesStore.purgeAuthenticatedCache();
+      }
     },
   });
 

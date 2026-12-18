@@ -23,6 +23,8 @@ import { parsePageRange } from '../nimi/pdf-extractor.js';
 import {
   abortAllActiveNimiCalls,
   buildPdfAiMessages,
+  isNimiSlotConfigured,
+  isTransientScopeLoss,
   observeNimiShellPassive,
   reconstructOcrText,
   runNimiDocumentOcr,
@@ -227,8 +229,10 @@ function createFakeScope(options?: {
 
   const readJsonMock = vi.fn(async (relativePath: string) => {
     if (!storageMap.has(relativePath)) {
-      const err = new Error('NOT_FOUND') as Error & { status?: number };
-      err.status = 404;
+      const err = Object.assign(new Error('not-found'), {
+        code: 'not-found',
+        reasonCode: 'APP_STORAGE_ENTRY_NOT_FOUND',
+      });
       throw err;
     }
     const value = storageMap.get(relativePath);
@@ -306,7 +310,7 @@ describe('BentoPDF Nimi adaptation', () => {
     vi.restoreAllMocks();
   });
 
-  it('keeps passive guest-preview startup silent without forcing login or opening Nimi Center', () => {
+  it('keeps passive startup silent without forcing login, opening Nimi Center, or showing nag chrome', () => {
     const shell = createMockShellElement();
     const requireSpy = vi.fn<() => Promise<NimiRequireRuntimeResult>>(
       async () => ({
@@ -320,7 +324,7 @@ describe('BentoPDF Nimi adaptation', () => {
 
     const observed: Array<NimiAppScope | null> = [];
     const dispose = observeNimiShellPassive({
-      onScopeChange: (scope) => observed.push(scope),
+      onScopeChange: ({ scope }) => observed.push(scope),
     });
 
     expect(observed).toEqual([null]);
@@ -330,16 +334,51 @@ describe('BentoPDF Nimi adaptation', () => {
     dispose();
   });
 
-  it('mounts <nimi-shell> once in index.html without ads, telemetry, SW, or retired status pills', () => {
+  it('mounts <nimi-shell> once as an empty sibling in index.html without ads, telemetry, SW, or retired status pills', () => {
     const htmlPath = path.resolve(__dirname, '../../index.html');
     const html = readFileSync(htmlPath, 'utf8');
 
     const shellMatches = html.match(/<nimi-shell\b/gi) ?? [];
     expect(shellMatches).toHaveLength(1);
+    expect(html).toMatch(/<nimi-shell><\/nimi-shell>/i);
     expect(html).not.toMatch(/nimi-status-pill/i);
+    expect(html).not.toMatch(/nimi-model-pill/i);
+    expect(html).not.toMatch(/Guest Preview Mode|Not connected to Nimi/i);
     expect(html).not.toMatch(
       /ads-section|donation-ribbon|ko-fi\.com|sw-register/i
     );
+  });
+
+  it('checks slot readiness via official isNimiSlotReady helper', () => {
+    const shell = createMockShellElement();
+    const getSlotStateMock = vi.fn((slotId: string) =>
+      slotId === 'main'
+        ? {
+            slotId: 'main',
+            capabilityContract: 'text.generate',
+            label: 'AI PDF Assistant',
+            modelName: 'qwen3-14b',
+            source: 'local',
+            posture: 'local-configured',
+            ready: true,
+          }
+        : {
+            slotId: 'ocr',
+            capabilityContract: 'document.ocr',
+            label: 'Scanned PDF OCR',
+            modelName: '',
+            source: 'unset',
+            posture: 'unset',
+            ready: false,
+          }
+    );
+    Object.defineProperty(shell, 'getSlotState', {
+      value: getSlotStateMock,
+      configurable: true,
+    });
+
+    expect(isNimiSlotConfigured('main')).toBe(true);
+    expect(isNimiSlotConfigured('ocr')).toBe(false);
   });
 
   it('guards AI PDF actions with requireNimiRuntime and cancels cleanly when disconnected', async () => {
@@ -539,23 +578,38 @@ describe('BentoPDF Nimi adaptation', () => {
     });
   });
 
-  it('isolates guest notes from Nimi PC storage, requires explicit import, and purges cache on revocation', async () => {
+  it('preserves user state and retained notes on transient disconnect, and clears private cache only on explicit sign-out or revocation', async () => {
+    const shell = createMockShellElement();
     const store = new PdfNotesStore();
 
-    // 1. Save in guest mode -> stays in browser localStorage ONLY
-    const guestSave = await store.saveNote({
-      fileName: 'guest-doc.pdf',
+    // 1. Save a local draft while offline -> stays in localStorage
+    const localSave = await store.saveNote({
+      fileName: 'local-doc.pdf',
       pageCount: 3,
       mode: 'summarize',
-      title: 'Guest Draft Summary',
-      content: 'Only in guest local storage.',
+      title: 'Local Draft Summary',
+      content: 'Only in local browser storage.',
     });
-    expect(guestSave.savedTo).toBe('guest');
+    expect(localSave.savedTo).toBe('local');
     expect(window.localStorage.getItem(GUEST_NOTES_STORAGE_KEY)).toContain(
-      'Guest Draft Summary'
+      'Local Draft Summary'
     );
 
-    // 2. Connect authenticated account Alice -> guest notes are NOT silently merged
+    const dispose = observeNimiShellPassive({
+      onScopeChange: ({ scope, viewKey, retained, reason }) => {
+        void store.setScope(scope, viewKey, { retained, reason });
+      },
+      onRevoked: () => {
+        store.purgeAuthenticatedCache();
+      },
+      onDisconnected: ({ manual, retained }) => {
+        if (!retained || manual) {
+          store.purgeAuthenticatedCache();
+        }
+      },
+    });
+
+    // 2. Connect authenticated account Alice -> local notes are NOT silently merged
     const alice = createFakeScope({
       viewKey: 'alice-key',
       storageInitial: {
@@ -577,30 +631,125 @@ describe('BentoPDF Nimi adaptation', () => {
         },
       },
     });
-    await store.setScope(alice.scope, 'alice-key');
+    await store.setScope(alice.scope, 'alice-key', {
+      retained: true,
+      reason: 'connected',
+    });
 
     const connectedSnap = store.getSnapshot();
     expect(connectedSnap.mode).toBe('connected');
     expect(connectedSnap.notes.map((n) => n.id)).toEqual(['alice-note-1']);
-    expect(connectedSnap.pendingGuestNotesCount).toBe(1);
     expect(alice.writeJsonMock).not.toHaveBeenCalled();
 
-    // 3. Explicit import copies guest draft into Alice's Nimi PC storage and clears guest store
-    const importedCount = await store.importGuestNotesToConnectedAccount();
-    expect(importedCount).toBe(1);
-    expect(alice.writeJsonMock).toHaveBeenCalledTimes(1);
-    expect(window.localStorage.getItem(GUEST_NOTES_STORAGE_KEY)).toBeNull();
-    expect(store.getSnapshot().notes).toHaveLength(2);
-    expect(store.getSnapshot().pendingGuestNotesCount).toBe(0);
+    // 3. Transient disconnect -> aborts in-flight streams only, NEVER wipes active PDF, output, retained notes, or local drafts
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const controller = new NimiAiAssistantController({
+      container,
+      notesStore: store,
+      onBackToTools: vi.fn(),
+    });
+    controller.mount();
+    (controller as unknown as { activePdf: unknown }).activePdf = {
+      fileName: 'working-session.pdf',
+      fileSize: 1024,
+      pageCount: 2,
+      totalChars: 50,
+      scannedPages: [],
+      pdfBytes: new Uint8Array(),
+      pages: [
+        {
+          pageNumber: 1,
+          text: 'Working draft text on page 1.',
+          charCount: 29,
+          likelyScanned: false,
+        },
+      ],
+    };
+    (controller as unknown as { activeOutput: string }).activeOutput =
+      'Unsaved AI summary draft';
 
-    // 4. Revocation / sign-out immediately purges authenticated in-memory notes
-    await store.setScope(null, null);
+    expect(
+      isTransientScopeLoss({ retained: true, reason: 'transient-disconnect' })
+    ).toBe(true);
+    shell.dispatchEvent(
+      new CustomEvent('nimi:disconnected', {
+        detail: { manual: false, retained: true },
+      })
+    );
+    shell.dispatchEvent(
+      new CustomEvent('nimi:scope-change', {
+        detail: {
+          scope: null,
+          viewKey: 'alice-key',
+          retained: true,
+          reason: 'transient-disconnect',
+        },
+      })
+    );
+    await Promise.resolve();
+
+    const afterTransient = store.getSnapshot();
+    expect(afterTransient.mode).toBe('retained');
+    expect(afterTransient.notes.map((n) => n.id)).toEqual(['alice-note-1']);
+    expect(window.localStorage.getItem(GUEST_NOTES_STORAGE_KEY)).toContain(
+      'Local Draft Summary'
+    );
+    expect(
+      (controller as unknown as { activePdf: { fileName: string } | null })
+        .activePdf?.fileName
+    ).toBe('working-session.pdf');
+    expect(
+      (controller as unknown as { activeOutput: string }).activeOutput
+    ).toBe('Unsaved AI summary draft');
+    controller.dispose();
+
+    // 4. Explicit sign-out clears private Nimi PC cache while preserving local drafts
+    expect(
+      isTransientScopeLoss({ retained: false, reason: 'signed-out' })
+    ).toBe(false);
+    shell.dispatchEvent(
+      new CustomEvent('nimi:scope-change', {
+        detail: {
+          scope: null,
+          viewKey: null,
+          retained: false,
+          reason: 'signed-out',
+        },
+      })
+    );
+    await Promise.resolve();
+
     const afterSignOut = store.getSnapshot();
-    expect(afterSignOut.mode).toBe('guest');
-    expect(afterSignOut.notes).toEqual([]);
+    expect(afterSignOut.mode).toBe('local');
+    expect(afterSignOut.notes.map((n) => n.title)).toEqual([
+      'Local Draft Summary',
+    ]);
+    expect(afterSignOut.notes.some((n) => n.id === 'alice-note-1')).toBe(false);
+
+    // 5. Reconnect and verify explicit revocation also clears private Nimi PC cache
+    await store.setScope(alice.scope, 'alice-key', {
+      retained: true,
+      reason: 'connected',
+    });
+    expect(store.getSnapshot().notes.map((n) => n.id)).toEqual([
+      'alice-note-1',
+    ]);
+    shell.dispatchEvent(
+      new CustomEvent('nimi:revoked', {
+        detail: { reasonCode: 'RUNTIME_CLIENT_SOURCE_PAUSED' },
+      })
+    );
+    await Promise.resolve();
+    expect(store.getSnapshot().mode).toBe('local');
+    expect(store.getSnapshot().notes.some((n) => n.id === 'alice-note-1')).toBe(
+      false
+    );
+
+    dispose();
   });
 
-  it('mounts declared <nimi-model-pill> slots cleanly inside the AI PDF Assistant UI', () => {
+  it('mounts declared <nimi-model-pill> slots cleanly inside AI PDF Assistant with zero status badges or guest-import nags', () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
     const store = new PdfNotesStore();
@@ -616,6 +765,68 @@ describe('BentoPDF Nimi adaptation', () => {
     );
     expect(pills).toEqual(['main', 'ocr']);
     expect(container.querySelector('nimi-status-pill')).toBeNull();
+    expect(container.querySelector('#nimi-storage-badge')).toBeNull();
+    expect(container.querySelector('#nimi-connect-storage-btn')).toBeNull();
+    expect(container.querySelector('#nimi-guest-import-banner')).toBeNull();
+    expect(container.textContent).not.toMatch(
+      /Guest Draft|Guest Preview|Not synced|Connect Nimi PC to Sync/i
+    );
+
+    controller.dispose();
+  });
+
+  it('returns silently on connection-required for AI, OCR, and Open from Nimi PC without showing redundant status banners', async () => {
+    setRequireRuntimeOverride(async (options) => ({
+      ok: false,
+      reason: 'disconnected',
+      reasonCode: NIMI_CONNECTION_REQUIRED_REASON_CODE,
+      prompted: true,
+      ...(options?.slotId ? { slotId: options.slotId } : {}),
+    }));
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const store = new PdfNotesStore();
+    const controller = new NimiAiAssistantController({
+      container,
+      notesStore: store,
+      onBackToTools: vi.fn(),
+    });
+    controller.mount();
+
+    (controller as unknown as { activePdf: unknown }).activePdf = {
+      fileName: 'draft.pdf',
+      fileSize: 256,
+      pageCount: 1,
+      totalChars: 24,
+      scannedPages: [],
+      pdfBytes: new Uint8Array(),
+      pages: [
+        {
+          pageNumber: 1,
+          text: 'Hello local PDF content.',
+          charCount: 24,
+          likelyScanned: false,
+        },
+      ],
+    };
+
+    const banner = container.querySelector<HTMLElement>(
+      '#nimi-ai-status-banner'
+    );
+    await (
+      controller as unknown as { handleRunAi: () => Promise<void> }
+    ).handleRunAi();
+    expect(banner?.classList.contains('hidden')).toBe(true);
+    expect(banner?.textContent).toBe('');
+
+    await (
+      controller as unknown as {
+        handleOpenNotesFromNimiPc: () => Promise<void>;
+      }
+    ).handleOpenNotesFromNimiPc();
+    expect(banner?.classList.contains('hidden')).toBe(true);
+    expect(banner?.textContent).toBe('');
 
     controller.dispose();
   });
@@ -673,16 +884,36 @@ describe('BentoPDF Nimi adaptation', () => {
     controller.dispose();
   });
 
-  it('treats hyphenated runtime BridgeError not-found as an empty initial notes store', async () => {
-    const fake = createFakeScope();
-    fake.readJsonMock.mockRejectedValueOnce(
+  it('uses official isNimiStorageNotFoundError for Electron and gRPC not-found codes without swallowing real errors', async () => {
+    const fakeElectron = createFakeScope();
+    fakeElectron.readJsonMock.mockRejectedValueOnce(
       Object.assign(new Error('not-found'), { code: 'not-found' })
     );
     const store = new PdfNotesStore();
-    await store.setScope(fake.scope, 'bob-key');
+    await store.setScope(fakeElectron.scope, 'bob-key');
     expect(store.getSnapshot().mode).toBe('connected');
     expect(store.getSnapshot().notes).toEqual([]);
     expect(store.getSnapshot().lastSyncError).toBeNull();
+
+    const fakeGrpc = createFakeScope();
+    fakeGrpc.readJsonMock.mockRejectedValueOnce(
+      Object.assign(new Error('entry missing'), {
+        reasonCode: 'APP_STORAGE_ENTRY_NOT_FOUND',
+      })
+    );
+    await store.setScope(fakeGrpc.scope, 'carol-key');
+    expect(store.getSnapshot().mode).toBe('connected');
+    expect(store.getSnapshot().notes).toEqual([]);
+    expect(store.getSnapshot().lastSyncError).toBeNull();
+
+    const fakeDenied = createFakeScope();
+    fakeDenied.readJsonMock.mockRejectedValueOnce(
+      Object.assign(new Error('permission denied'), {
+        code: 'PERMISSION_DENIED',
+      })
+    );
+    await store.setScope(fakeDenied.scope, 'dave-key');
+    expect(store.getSnapshot().lastSyncError).toBe('permission denied');
   });
 
   it('parses page ranges and builds grounded prompt messages accurately', () => {

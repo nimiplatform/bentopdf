@@ -19,9 +19,9 @@ All AI routing and credentials are managed by Nimi Center on your Nimi PC. Bento
 
 - **Local PDF processing:** Standard PDF tools run locally inside the browser using WebAssembly and JavaScript; your PDF files are never uploaded to external web servers.
 - **AI text and OCR requests:** When you explicitly invoke an AI action or Nimi OCR, only the extracted text or rendered page images you choose to process are sent through your connected Nimi Runtime to your selected local or cloud model.
-- **Guest Draft mode (before connecting Nimi):** Saved AI PDF analysis notes are kept locally in an isolated browser guest store (`bentopdf:guest:ai-notes`) and are **not** synced to your Nimi PC. You can export analysis output as Markdown (`.md`) or plain text (`.txt`) at any time.
-- **Connected Nimi PC mode:** Saved AI analysis notes persist in your account-isolated Nimi Runtime managed storage (`bentopdf/ai-notes-v1.json`). If non-empty guest notes exist when you connect, BentoPDF prompts you once to explicitly **Import** or **Discard** them—guest and account notes are never silently merged.
-- **Sign-out, revocation, or account switch:** In-flight AI streams and OCR jobs are aborted immediately, and authenticated in-memory note caches are cleared.
+- **Local browser drafts (offline / before connecting Nimi):** Saved AI PDF analysis notes are kept locally in browser storage (`bentopdf:guest:ai-notes`) and are never silently merged into your Nimi PC account. You can export analysis output as Markdown (`.md`) or plain text (`.txt`) at any time.
+- **Connected Nimi PC storage:** Saved AI analysis notes persist in your account-isolated Nimi Runtime managed storage (`bentopdf/ai-notes-v1.json`). Use **Open from Nimi PC** or **Save Note** inside the Saved Analysis Notes workspace whenever you want to load or save notes on your Nimi PC.
+- **Disconnects, sign-out, and revocation:** Transient disconnects abort in-flight AI streams and OCR jobs while preserving your active PDF session, output, and notes. Explicit sign-out, revocation, or account switch aborts in-flight jobs and clears authenticated in-memory note caches.
 
 ## Known limitations
 

@@ -1,12 +1,14 @@
 import {
   getNimiShell,
   isNimiConnectionRequiredResult,
+  isNimiSlotReady,
   requireNimiRuntime,
   waitForNimiShell,
   type NimiAppScope,
   type NimiRequireRuntimeOptions,
   type NimiRequireRuntimeReason,
   type NimiRequireRuntimeResult,
+  type NimiScopeChangeReason,
   type NimiShellElement,
 } from '@nimiplatform/app-shell';
 import type {
@@ -149,13 +151,55 @@ export function abortAllActiveNimiCalls(): void {
   }
 }
 
+export interface NimiScopeChangePayload {
+  readonly scope: NimiAppScope | null;
+  readonly viewKey: string | null;
+  readonly retained?: boolean;
+  readonly reason?: NimiScopeChangeReason;
+}
+
+export interface NimiDisconnectedPayload {
+  readonly manual: boolean;
+  readonly retained: boolean;
+}
+
+/**
+ * Returns true when a scope loss is transient (active workspace, PDF state,
+ * drafts, and retained notes must be preserved; only in-flight streams abort).
+ * Returns false ONLY on explicit sign-out, revocation, manual disconnect, or
+ * non-retained session loss where private Nimi PC caches must be cleared.
+ */
+export function isTransientScopeLoss(
+  detail:
+    | {
+        readonly retained?: boolean;
+        readonly reason?: NimiScopeChangeReason;
+      }
+    | null
+    | undefined
+): boolean {
+  if (!detail) return true;
+  if (detail.reason === 'signed-out' || detail.reason === 'revoked') {
+    return false;
+  }
+  if (detail.retained === true || detail.reason === 'transient-disconnect') {
+    return true;
+  }
+  if (detail.retained === false || detail.reason === 'manual-disconnect') {
+    return false;
+  }
+  return true;
+}
+
+/** Checks whether a declared AI slot is configured and ready via official app-shell helper. */
+export function isNimiSlotConfigured(slotId: 'main' | 'ocr'): boolean {
+  return isNimiSlotReady(getNimiShell()?.getSlotState(slotId));
+}
+
 export interface NimiShellObserverHandlers {
-  readonly onScopeChange?: (
-    scope: NimiAppScope | null,
-    viewKey: string | null
-  ) => void;
+  readonly onScopeChange?: (detail: NimiScopeChangePayload) => void;
   readonly onRevoked?: (reasonCode?: string) => void;
-  readonly onDisconnected?: (manual: boolean) => void;
+  readonly onDisconnected?: (detail: NimiDisconnectedPayload) => void;
 }
 
 /**
@@ -171,14 +215,22 @@ export function observeNimiShellPassive(
   const handleScopeChange = (event: Event) => {
     const detail = (
       event as CustomEvent<{
-        readonly scope: NimiAppScope | null;
-        readonly viewKey: string | null;
+        readonly scope?: NimiAppScope | null;
+        readonly viewKey?: string | null;
+        readonly retained?: boolean;
+        readonly reason?: NimiScopeChangeReason;
       }>
     ).detail;
-    if (!detail?.scope) {
+    const scope = detail?.scope ?? null;
+    if (!scope) {
       abortAllActiveNimiCalls();
     }
-    handlers.onScopeChange?.(detail?.scope ?? null, detail?.viewKey ?? null);
+    handlers.onScopeChange?.({
+      scope,
+      viewKey: detail?.viewKey ?? scope?.viewKey ?? null,
+      retained: detail?.retained,
+      reason: detail?.reason,
+    });
   };
 
   const handleRevoked = (event: Event) => {
@@ -186,19 +238,35 @@ export function observeNimiShellPassive(
     const detail = (event as CustomEvent<{ readonly reasonCode?: string }>)
       .detail;
     handlers.onRevoked?.(detail?.reasonCode);
-    handlers.onScopeChange?.(null, null);
+    handlers.onScopeChange?.({
+      scope: null,
+      viewKey: null,
+      retained: false,
+      reason: 'revoked',
+    });
   };
 
   const handleDisconnected = (event: Event) => {
     abortAllActiveNimiCalls();
     const detail = (
       event as CustomEvent<{
-        readonly manual: boolean;
-        readonly retained: boolean;
+        readonly manual?: boolean;
+        readonly retained?: boolean;
       }>
     ).detail;
-    handlers.onDisconnected?.(Boolean(detail?.manual));
-    handlers.onScopeChange?.(null, null);
+    const manual = Boolean(detail?.manual);
+    const retained = detail?.retained ?? !manual;
+    handlers.onDisconnected?.({ manual, retained });
+    handlers.onScopeChange?.({
+      scope: null,
+      viewKey: null,
+      retained,
+      reason: manual
+        ? 'manual-disconnect'
+        : retained
+          ? 'transient-disconnect'
+          : 'session-changed',
+    });
   };
 
   const attach = (shell: NimiShellElement) => {
@@ -210,7 +278,12 @@ export function observeNimiShellPassive(
 
     // Emit initial passive snapshot without triggering any prompt.
     const scope = shell.scope ?? null;
-    handlers.onScopeChange?.(scope, scope?.viewKey ?? null);
+    handlers.onScopeChange?.({
+      scope,
+      viewKey: scope?.viewKey ?? null,
+      retained: true,
+      ...(scope ? { reason: 'connected' as const } : {}),
+    });
   };
 
   const existing = getNimiShell();
@@ -220,7 +293,7 @@ export function observeNimiShellPassive(
     void waitForNimiShell({ timeoutMs: 8_000 })
       .then((shell) => attach(shell))
       .catch(() => {
-        // Standalone test or non-shell preview: stay calmly in guest mode.
+        // Standalone test or non-shell preview: remain passively ready without prompts.
       });
   }
 
@@ -464,7 +537,10 @@ export async function streamPdfAiAction(
       };
     }
 
-    const modelName = getNimiShell()?.getSlotState('main')?.modelName;
+    const mainSlot = getNimiShell()?.getSlotState('main');
+    const modelName = isNimiSlotReady(mainSlot)
+      ? mainSlot?.modelName
+      : undefined;
     return {
       status: 'completed',
       text: accumulated,

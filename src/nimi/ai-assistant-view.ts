@@ -398,51 +398,20 @@ export class NimiAiAssistantController {
               ></div>
             </div>
 
-            <!-- Saved Notes Panel (Runtime Managed Storage / Isolated Guest Drafts) -->
+            <!-- Saved Notes Panel -->
             <div class="bg-gray-800/90 border border-gray-700 rounded-2xl p-5 space-y-4">
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex items-center gap-2">
-                  <h2 class="text-sm font-bold text-white">
-                    ${escapeHtml(this.t('notesHeading'))}
-                  </h2>
-                  <span
-                    id="nimi-storage-badge"
-                    class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold border"
-                  ></span>
-                </div>
+                <h2 class="text-sm font-bold text-white">
+                  ${escapeHtml(this.t('notesHeading'))}
+                </h2>
                 <button
-                  id="nimi-connect-storage-btn"
+                  id="nimi-open-notes-btn"
                   type="button"
-                  class="hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600/80 hover:bg-indigo-500 text-white cursor-pointer"
+                  class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-gray-900 hover:bg-gray-700 text-gray-200 border border-gray-700 transition-colors cursor-pointer"
                 >
-                  <i data-lucide="hard-drive" class="w-3.5 h-3.5"></i>
-                  <span>${escapeHtml(this.t('connectToSync'))}</span>
+                  <i data-lucide="folder-open" class="w-3.5 h-3.5"></i>
+                  <span>${escapeHtml(this.t('openFromNimiPc'))}</span>
                 </button>
-              </div>
-
-              <!-- Explicit Guest Draft Import Prompt (never silently merged) -->
-              <div
-                id="nimi-guest-import-banner"
-                class="hidden rounded-xl border border-amber-500/40 bg-amber-950/40 p-4 space-y-2.5"
-              >
-                <p class="text-sm font-semibold text-amber-200" id="nimi-guest-import-title"></p>
-                <p class="text-xs text-amber-100/80" id="nimi-guest-import-desc"></p>
-                <div class="flex flex-wrap gap-2 pt-1">
-                  <button
-                    id="nimi-import-guest-btn"
-                    type="button"
-                    class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-gray-950 cursor-pointer"
-                  >
-                    ${escapeHtml(this.t('importGuestNotes'))}
-                  </button>
-                  <button
-                    id="nimi-discard-guest-btn"
-                    type="button"
-                    class="px-3 py-1.5 rounded-lg text-xs font-medium bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 cursor-pointer"
-                  >
-                    ${escapeHtml(this.t('discardGuestNotes'))}
-                  </button>
-                </div>
               </div>
 
               <div id="nimi-notes-list" class="space-y-2"></div>
@@ -524,14 +493,8 @@ export class NimiAiAssistantController {
       void this.handleSaveNote();
     });
 
-    this.byId('nimi-connect-storage-btn')?.addEventListener('click', () => {
-      void this.handleConnectForStorage();
-    });
-    this.byId('nimi-import-guest-btn')?.addEventListener('click', () => {
-      void this.handleImportGuestNotes();
-    });
-    this.byId('nimi-discard-guest-btn')?.addEventListener('click', () => {
-      this.notesStore.discardGuestNotes();
+    this.byId('nimi-open-notes-btn')?.addEventListener('click', () => {
+      void this.handleOpenNotesFromNimiPc();
     });
   }
 
@@ -777,8 +740,7 @@ export class NimiAiAssistantController {
       });
 
       if (result.status === 'connection-required') {
-        // Nimi Center drawer handles the prompt; stay clean without redundant error toast.
-        this.showStatus(this.t('connectionRequiredNotice'), 'info');
+        // Nimi Center drawer handles the prompt; return silently with zero redundant banner.
         return;
       }
       if (result.status === 'cancelled') {
@@ -904,7 +866,6 @@ export class NimiAiAssistantController {
 
       if (result.status === 'connection-required') {
         this.setOutputMeta('');
-        this.showStatus(this.t('connectionRequiredNotice'), 'info');
         return;
       }
 
@@ -1039,6 +1000,27 @@ export class NimiAiAssistantController {
   private async handleSaveNote(): Promise<void> {
     if (!this.activeOutput.trim()) return;
     try {
+      if (
+        !this.notesStore.hasLiveScope() &&
+        this.notesStore.isRetainedAccount()
+      ) {
+        const guard = await guardNimiRuntime({
+          feature: 'Save PDF Analysis Note',
+          action: 'storage',
+        });
+        if (isNimiConnectionRequiredResult(guard)) {
+          return;
+        }
+        if (!guard.ok) {
+          this.showStatus('Nimi storage unavailable.', 'error');
+          return;
+        }
+        await this.notesStore.setScope(guard.scope, guard.scope.viewKey, {
+          retained: true,
+          reason: 'connected',
+        });
+      }
+
       const result = await this.notesStore.saveNote({
         fileName: this.activePdf?.fileName || 'PDF Analysis',
         pageCount: this.activePdf?.pageCount || 1,
@@ -1055,7 +1037,7 @@ export class NimiAiAssistantController {
       this.showStatus(
         result.savedTo === 'connected'
           ? this.t('savedToNimiPc')
-          : this.t('savedToGuest'),
+          : this.t('savedLocally'),
         'success'
       );
     } catch (error) {
@@ -1066,33 +1048,50 @@ export class NimiAiAssistantController {
     }
   }
 
-  private async handleConnectForStorage(): Promise<void> {
+  private async handleOpenNotesFromNimiPc(): Promise<void> {
     const guard = await guardNimiRuntime({
-      feature: 'Sync AI PDF Notes to Nimi PC',
+      feature: 'Open Saved PDF Notes',
       action: 'storage',
     });
+    if (isNimiConnectionRequiredResult(guard)) {
+      return;
+    }
     if (!guard.ok) {
-      if (isNimiConnectionRequiredResult(guard)) {
-        return;
-      }
       this.showStatus('Nimi storage unavailable.', 'error');
       return;
     }
-    await this.notesStore.setScope(guard.scope, guard.scope.viewKey);
+    await this.notesStore.setScope(guard.scope, guard.scope.viewKey, {
+      retained: true,
+      reason: 'connected',
+    });
   }
 
-  private async handleImportGuestNotes(): Promise<void> {
+  private async handleDeleteNote(noteId: string): Promise<void> {
     try {
-      const imported =
-        await this.notesStore.importGuestNotesToConnectedAccount();
-      if (imported > 0) {
-        this.showStatus(`${this.t('savedToNimiPc')} (+${imported})`, 'success');
+      if (
+        !this.notesStore.hasLiveScope() &&
+        this.notesStore.isRetainedAccount()
+      ) {
+        const guard = await guardNimiRuntime({
+          feature: 'Delete Saved PDF Note',
+          action: 'storage',
+        });
+        if (isNimiConnectionRequiredResult(guard)) {
+          return;
+        }
+        if (!guard.ok) {
+          this.showStatus('Nimi storage unavailable.', 'error');
+          return;
+        }
+        await this.notesStore.setScope(guard.scope, guard.scope.viewKey, {
+          retained: true,
+          reason: 'connected',
+        });
       }
+      await this.notesStore.deleteNote(noteId);
     } catch (error) {
       this.showStatus(
-        error instanceof Error
-          ? error.message
-          : 'Failed to import guest notes.',
+        error instanceof Error ? error.message : 'Failed to delete note.',
         'error'
       );
     }
@@ -1100,36 +1099,7 @@ export class NimiAiAssistantController {
 
   private renderNotesSection(): void {
     const snapshot = this.notesStore.getSnapshot();
-    const badge = this.byId('nimi-storage-badge');
-    const connectBtn = this.byId('nimi-connect-storage-btn');
-    const importBanner = this.byId('nimi-guest-import-banner');
-    const importTitle = this.byId('nimi-guest-import-title');
-    const importDesc = this.byId('nimi-guest-import-desc');
     const listEl = this.byId('nimi-notes-list');
-
-    if (badge) {
-      if (snapshot.mode === 'connected') {
-        badge.textContent = this.t('notesSyncedBadge');
-        badge.className =
-          'px-2.5 py-0.5 rounded-full text-[11px] font-semibold border border-emerald-500/40 bg-emerald-950/50 text-emerald-300';
-      } else {
-        badge.textContent = this.t('notesGuestBadge');
-        badge.className =
-          'px-2.5 py-0.5 rounded-full text-[11px] font-semibold border border-gray-600 bg-gray-900 text-gray-300';
-      }
-    }
-
-    connectBtn?.classList.toggle('hidden', snapshot.mode === 'connected');
-
-    if (importBanner && importTitle && importDesc) {
-      const showImport = snapshot.pendingGuestNotesCount > 0;
-      importBanner.classList.toggle('hidden', !showImport);
-      if (showImport) {
-        importTitle.textContent = `${this.t('guestImportTitle')} (${snapshot.pendingGuestNotesCount})`;
-        importDesc.textContent = this.t('guestImportDesc');
-      }
-    }
-
     if (!listEl) return;
     if (snapshot.notes.length === 0) {
       listEl.innerHTML = `<p class="text-xs text-gray-500">${escapeHtml(this.t('notesEmpty'))}</p>`;
@@ -1186,7 +1156,7 @@ export class NimiAiAssistantController {
       'px-2 py-1 rounded-lg text-xs font-medium text-gray-400 hover:text-rose-300 hover:bg-gray-800 transition-colors cursor-pointer';
     delBtn.textContent = this.t('deleteNote');
     delBtn.addEventListener('click', () => {
-      void this.notesStore.deleteNote(note.id);
+      void this.handleDeleteNote(note.id);
     });
 
     actions.append(openBtn, delBtn);
