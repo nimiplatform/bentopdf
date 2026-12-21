@@ -250,24 +250,28 @@ export class PdfNotesStore {
         this.emit();
         return;
       }
-      this.purgeAuthenticatedCache();
+      this.resetAuthenticatedState();
       this.guestNotes = readGuestNotesFromLocalStorage();
       this.emit();
       return;
     }
 
+    const resolvedViewKey = nextViewKey ?? nextScope.viewKey;
     const switchingAccount =
       this.viewKey !== null &&
-      nextViewKey !== null &&
-      this.viewKey !== nextViewKey;
+      resolvedViewKey !== null &&
+      this.viewKey !== resolvedViewKey;
     if (switchingAccount) {
-      this.purgeAuthenticatedCache();
+      this.resetAuthenticatedState();
     }
 
     this.scope = nextScope;
-    this.viewKey = nextViewKey ?? nextScope.viewKey;
+    this.viewKey = resolvedViewKey;
     this.lastSyncError = null;
     this.guestNotes = readGuestNotesFromLocalStorage();
+    if (switchingAccount) {
+      this.emit();
+    }
 
     try {
       const doc = await nextScope.client.storage.readJson(
@@ -289,12 +293,17 @@ export class PdfNotesStore {
     this.emit();
   }
 
-  /** Immediately clears authenticated in-memory notes (called on explicit sign-out/revocation). */
-  purgeAuthenticatedCache(): void {
+  private resetAuthenticatedState(): void {
     this.scope = null;
     this.viewKey = null;
     this.authenticatedNotes = [];
     this.lastSyncError = null;
+  }
+
+  /** Immediately clears authenticated in-memory notes (called on explicit sign-out/revocation). */
+  purgeAuthenticatedCache(): void {
+    this.resetAuthenticatedState();
+    this.emit();
   }
 
   async saveNote(input: {

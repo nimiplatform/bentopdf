@@ -273,6 +273,8 @@ function pruneBuildOutputPlugin(): Plugin {
     'libreoffice-wasm',
     'pdfjs-annotation-viewer',
     'sw.js',
+    'service-worker.js',
+    '404.html',
     'funding.json',
     'robots.txt',
     'CHANGELOG.md',
@@ -338,24 +340,44 @@ function pruneBuildOutputPlugin(): Plugin {
 }
 
 export default defineConfig(({ mode }) => {
+  const isWebRelease = mode === 'web-release';
   const isWebCarrier =
-    mode === 'web' ||
-    mode === 'web-release' ||
-    process.env.NIMI_APP_CARRIER === 'web';
+    mode === 'web' || isWebRelease || process.env.NIMI_APP_CARRIER === 'web';
   const outDir = resolve(repoRoot, isWebCarrier ? 'dist-web' : 'dist/renderer');
   const pkg = JSON.parse(
     fs.readFileSync(resolve(repoRoot, 'package.json'), 'utf8')
   ) as { version?: string };
+  const releaseVersion =
+    process.env.NIMI_WEB_VERSION?.trim() || pkg.version?.trim() || '0.0.0';
+  const assetPrefix = isWebRelease
+    ? `_releases/${releaseVersion}/assets`
+    : 'assets';
+  const pluginEnv: Record<string, string> = {};
+  if (isWebCarrier) {
+    pluginEnv.NIMI_APP_CARRIER = 'web';
+  }
 
   return {
     base: isWebCarrier ? '/' : './',
     worker: {
       format: 'es' as const,
+      ...(isWebRelease
+        ? {
+            rollupOptions: {
+              output: {
+                entryFileNames: `${assetPrefix}/[name]-[hash].js`,
+                chunkFileNames: `${assetPrefix}/[name]-[hash].js`,
+                assetFileNames: `${assetPrefix}/[name]-[hash][extname]`,
+              },
+            },
+          }
+        : {}),
     },
     plugins: [
       nimiAppVitePlugin({
         root: repoRoot,
-        ...(isWebCarrier ? { env: { NIMI_APP_CARRIER: 'web' } } : {}),
+        ...(isWebRelease ? { release: true } : {}),
+        ...(Object.keys(pluginEnv).length > 0 ? { env: pluginEnv } : {}),
       }),
       phosphorWoff2OnlyPlugin(),
       bentopdfToolViewsPlugin(),
@@ -424,12 +446,18 @@ export default defineConfig(({ mode }) => {
           main: resolve(repoRoot, 'index.html'),
         },
         output: {
+          ...(isWebRelease
+            ? {
+                entryFileNames: `${assetPrefix}/[name]-[hash].js`,
+                chunkFileNames: `${assetPrefix}/[name]-[hash].js`,
+              }
+            : {}),
           assetFileNames: (assetInfo) => {
             const name = assetInfo.names?.[0] ?? '';
             if (name.endsWith('.mjs')) {
-              return 'assets/[name]-[hash].js';
+              return `${assetPrefix}/[name]-[hash].js`;
             }
-            return 'assets/[name]-[hash][extname]';
+            return `${assetPrefix}/[name]-[hash][extname]`;
           },
         },
       },

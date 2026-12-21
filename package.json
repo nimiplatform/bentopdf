@@ -14,7 +14,8 @@
     "dev:upstream": "node scripts/generate-blog.mjs && node scripts/generate-static-tool-links.mjs && vite",
     "build": "tsc --noEmit && vite build",
     "build:web": "tsc --noEmit && vite build --mode web",
-    "build:web-release": "tsc --noEmit && vite build --mode web-release",
+    "build:web:release": "node scripts/build-web-release.mjs",
+    "typecheck": "tsc --noEmit",
     "build:upstream": "node scripts/generate-blog.mjs && node scripts/generate-static-tool-links.mjs && tsc && vite build && node scripts/enhance-seo-pages.mjs && NODE_OPTIONS='--max-old-space-size=3072' node scripts/generate-i18n-pages.mjs && node scripts/generate-sitemap.mjs && node scripts/generate-security-headers.mjs && node scripts/apply-indexing-policy.mjs && node scripts/compress-static-assets.mjs && node scripts/seo-audit.mjs",
     "check": "nimi-app check",
     "sync": "nimi-app sync",
@@ -85,7 +86,7 @@
     "vitepress": "^1.6.4",
     "vitest": "^4.0.18",
     "vue": "^3.5.29",
-    "@nimiplatform/app-tools": "^0.17.0",
+    "@nimiplatform/app-tools": "^0.18.0",
     "@nimiplatform/nimi-coding": "^0.7.1"
   },
   "dependencies": {
@@ -164,8 +165,8 @@
     "wasm-vips": "^0.0.17",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zgapdfsigner": "^2.7.5",
-    "@nimiplatform/sdk": "^0.26.0",
-    "@nimiplatform/app-shell": "^0.26.0"
+    "@nimiplatform/sdk": "^0.27.0",
+    "@nimiplatform/app-shell": "^0.27.0"
   },
   "lint-staged": {
     "*.{js,ts,mjs,cjs}": [

@@ -959,4 +959,133 @@ describe('BentoPDF Nimi adaptation', () => {
       })
     ).toBe('Hello world');
   });
+
+  it('clears private cached notes and opened authenticated notes immediately on cross-account viewKey switch and session-changed', async () => {
+    expect(
+      isTransientScopeLoss({ retained: false, reason: 'session-changed' })
+    ).toBe(false);
+    expect(isTransientScopeLoss({ reason: 'session-changed' })).toBe(false);
+    expect(
+      isTransientScopeLoss({ retained: false, reason: 'manual-disconnect' })
+    ).toBe(false);
+    expect(
+      isTransientScopeLoss({ retained: true, reason: 'transient-disconnect' })
+    ).toBe(true);
+
+    const store = new PdfNotesStore();
+    const alice = createFakeScope({
+      viewKey: 'alice-key',
+      storageInitial: {
+        [NIMI_NOTES_STORAGE_PATH]: {
+          format: 'bentopdf.ai-notes/v1',
+          updatedAt: '2026-12-21T00:00:00.000Z',
+          notes: [
+            {
+              id: 'alice-secret-1',
+              fileName: 'alice-tax.pdf',
+              pageCount: 2,
+              mode: 'summarize',
+              title: 'Alice Secret Note',
+              content: 'Confidential Alice summary',
+              createdAt: '2026-12-21T00:00:00.000Z',
+              updatedAt: '2026-12-21T00:00:00.000Z',
+            },
+          ],
+        },
+      },
+    });
+    await store.setScope(alice.scope, 'alice-key', {
+      retained: true,
+      reason: 'connected',
+    });
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const controller = new NimiAiAssistantController({
+      container,
+      notesStore: store,
+      onBackToTools: vi.fn(),
+    });
+    controller.mount();
+
+    // Open Alice's private note into the output viewer
+    const openBtn = container.querySelector<HTMLButtonElement>(
+      '#nimi-notes-list button'
+    );
+    expect(openBtn).not.toBeNull();
+    openBtn?.click();
+    expect(container.querySelector('#nimi-output-body')?.textContent).toContain(
+      'Confidential Alice summary'
+    );
+
+    // Switch directly to Bob without explicit nextViewKey; even if Bob's read fails,
+    // Alice's notes and opened output must be cleared immediately.
+    const bob = createFakeScope({ viewKey: 'bob-key' });
+    bob.readJsonMock.mockRejectedValueOnce(new Error('network blip'));
+    await store.setScope(bob.scope, null, {
+      retained: false,
+      reason: 'connected',
+    });
+
+    expect(store.getSnapshot().viewKey).toBe('bob-key');
+    expect(store.getSnapshot().notes).toEqual([]);
+    expect(
+      container.querySelector('#nimi-output-body')?.textContent
+    ).not.toContain('Confidential Alice summary');
+
+    controller.dispose();
+  });
+
+  it('preserves active PDF and prior AI output when user cancels connection-required prompt', async () => {
+    setRequireRuntimeOverride(async () => ({
+      ok: false,
+      reason: 'disconnected',
+      reasonCode: NIMI_CONNECTION_REQUIRED_REASON_CODE,
+      prompted: true,
+      slotId: 'main',
+    }));
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const store = new PdfNotesStore();
+    const controller = new NimiAiAssistantController({
+      container,
+      notesStore: store,
+      onBackToTools: vi.fn(),
+    });
+    controller.mount();
+
+    (controller as unknown as { activePdf: unknown }).activePdf = {
+      fileName: 'keep-me.pdf',
+      fileSize: 512,
+      pageCount: 1,
+      totalChars: 24,
+      scannedPages: [],
+      pdfBytes: new Uint8Array(),
+      pages: [
+        {
+          pageNumber: 1,
+          text: 'Preserved local PDF text.',
+          charCount: 25,
+          likelyScanned: false,
+        },
+      ],
+    };
+    (controller as unknown as { activeOutput: string }).activeOutput =
+      'Existing local draft output';
+
+    await (
+      controller as unknown as { handleRunAi: () => Promise<void> }
+    ).handleRunAi();
+
+    expect(
+      (controller as unknown as { activePdf: { fileName: string } | null })
+        .activePdf?.fileName
+    ).toBe('keep-me.pdf');
+    expect(
+      (controller as unknown as { activeOutput: string }).activeOutput
+    ).toBe('Existing local draft output');
+
+    controller.dispose();
+  });
 });

@@ -185,7 +185,11 @@ export function isTransientScopeLoss(
   if (detail.retained === true || detail.reason === 'transient-disconnect') {
     return true;
   }
-  if (detail.retained === false || detail.reason === 'manual-disconnect') {
+  if (
+    detail.retained === false ||
+    detail.reason === 'manual-disconnect' ||
+    detail.reason === 'session-changed'
+  ) {
     return false;
   }
   return true;

@@ -59,6 +59,9 @@ export class NimiAiAssistantController {
   private activeOutput = '';
   private activeOutputTitle = '';
   private activeModelName: string | undefined;
+  private activeOutputOrigin: 'session' | 'local-note' | 'authenticated-note' =
+    'session';
+  private activeOutputAccountKey: string | null = null;
   private qaHistory: PdfQaTurn[] = [];
   private activeAbortController: AbortController | null = null;
   private activeOcrAbortController: AbortController | null = null;
@@ -79,6 +82,7 @@ export class NimiAiAssistantController {
     this.renderShell();
     this.bindEvents();
     this.unsubscribeNotes = this.notesStore.subscribe(() => {
+      this.reconcileActiveOutputAccount();
       this.renderNotesSection();
     });
     this.renderDocumentSummary();
@@ -833,11 +837,20 @@ export class NimiAiAssistantController {
       this.byId<HTMLInputElement>('nimi-custom-instruction')?.value.trim() ||
       '';
 
+    const previousOutput = this.activeOutput;
+    const previousOutputTitle = this.activeOutputTitle;
+    const previousModelName = this.activeModelName;
+    const previousOrigin = this.activeOutputOrigin;
+    const previousAccountKey = this.activeOutputAccountKey;
+    const previousMeta = this.byId('nimi-output-meta')?.textContent ?? '';
+
     const abortController = new AbortController();
     this.activeAbortController = abortController;
     this.isStreaming = true;
     this.activeOutput = '';
     this.activeModelName = undefined;
+    this.activeOutputOrigin = 'session';
+    this.activeOutputAccountKey = null;
     this.activeOutputTitle = this.buildNoteTitle(
       this.activePdf.fileName,
       this.activeMode,
@@ -865,7 +878,12 @@ export class NimiAiAssistantController {
       });
 
       if (result.status === 'connection-required') {
-        this.setOutputMeta('');
+        this.activeOutput = previousOutput;
+        this.activeOutputTitle = previousOutputTitle;
+        this.activeModelName = previousModelName;
+        this.activeOutputOrigin = previousOrigin;
+        this.activeOutputAccountKey = previousAccountKey;
+        this.setOutputMeta(previousMeta);
         return;
       }
 
@@ -1097,6 +1115,26 @@ export class NimiAiAssistantController {
     }
   }
 
+  private reconcileActiveOutputAccount(): void {
+    if (this.activeOutputOrigin !== 'authenticated-note') {
+      return;
+    }
+    const snapshot = this.notesStore.getSnapshot();
+    const sameAccount =
+      (snapshot.mode === 'connected' || snapshot.mode === 'retained') &&
+      snapshot.viewKey !== null &&
+      snapshot.viewKey === this.activeOutputAccountKey;
+    if (!sameAccount) {
+      this.activeOutput = '';
+      this.activeOutputTitle = '';
+      this.activeModelName = undefined;
+      this.activeOutputOrigin = 'session';
+      this.activeOutputAccountKey = null;
+      this.setOutputMeta('');
+      this.renderOutput();
+    }
+  }
+
   private renderNotesSection(): void {
     const snapshot = this.notesStore.getSnapshot();
     const listEl = this.byId('nimi-notes-list');
@@ -1141,10 +1179,15 @@ export class NimiAiAssistantController {
       'px-2.5 py-1 rounded-lg text-xs font-medium bg-gray-800 hover:bg-indigo-600 text-gray-200 hover:text-white transition-colors cursor-pointer';
     openBtn.textContent = this.t('openNote');
     openBtn.addEventListener('click', () => {
+      const snapshot = this.notesStore.getSnapshot();
       this.activeOutput = note.content;
       this.activeOutputTitle = note.title;
       this.activeMode = note.mode;
       this.activeModelName = note.modelName;
+      this.activeOutputOrigin =
+        snapshot.mode === 'local' ? 'local-note' : 'authenticated-note';
+      this.activeOutputAccountKey =
+        snapshot.mode === 'local' ? null : snapshot.viewKey;
       this.setOutputMeta(`${note.fileName} · ${dateLabel}`);
       this.renderModeControls();
       this.renderOutput();
