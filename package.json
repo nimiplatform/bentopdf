@@ -86,7 +86,7 @@
     "vitepress": "^1.6.4",
     "vitest": "^4.0.18",
     "vue": "^3.5.29",
-    "@nimiplatform/app-tools": "^0.18.0",
+    "@nimiplatform/app-tools": "^0.18.1",
     "@nimiplatform/nimi-coding": "^0.7.1"
   },
   "dependencies": {
@@ -165,8 +165,8 @@
     "wasm-vips": "^0.0.17",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zgapdfsigner": "^2.7.5",
-    "@nimiplatform/sdk": "^0.27.0",
-    "@nimiplatform/app-shell": "^0.27.0"
+    "@nimiplatform/sdk": "^0.27.1",
+    "@nimiplatform/app-shell": "^0.28.0"
   },
   "lint-staged": {
     "*.{js,ts,mjs,cjs}": [
