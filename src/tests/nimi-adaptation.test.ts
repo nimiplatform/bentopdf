@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   NIMI_CONNECTION_REQUIRED_REASON_CODE,
   type NimiAppScope,
+  type NimiAppSessionSnapshot,
   type NimiRequireRuntimeResult,
   type NimiShellElement,
 } from '@nimiplatform/app-shell';
@@ -32,17 +33,41 @@ import {
   streamPdfAiAction,
 } from '../nimi/runtime-bridge.js';
 
-function createMockShellElement(): NimiShellElement & {
+function createSnapshot(
+  overrides?: Partial<NimiAppSessionSnapshot>
+): NimiAppSessionSnapshot {
+  return Object.freeze({
+    identity: { status: 'checking' as const },
+    runtime: { status: 'disconnected' as const },
+    busy: 'none' as const,
+    issue: null,
+    pendingRevocation: false,
+    revoked: false,
+    view: null,
+    webView: null,
+    ...overrides,
+  });
+}
+
+function createMockShellElement(
+  initialSnapshot: NimiAppSessionSnapshot = createSnapshot()
+): NimiShellElement & {
   openCenterMock: ReturnType<typeof vi.fn>;
+  setMockSnapshot: (next: NimiAppSessionSnapshot) => void;
 } {
   const el = document.createElement('nimi-shell') as NimiShellElement & {
     openCenterMock: ReturnType<typeof vi.fn>;
+    setMockSnapshot: (next: NimiAppSessionSnapshot) => void;
   };
   const openCenterMock = vi.fn();
+  let currentSnapshot = initialSnapshot;
   Object.defineProperty(el, 'ready', { value: true, configurable: true });
+  Object.defineProperty(el, 'snapshot', {
+    get: () => currentSnapshot,
+    configurable: true,
+  });
   Object.defineProperty(el, 'scope', {
-    value: null,
-    writable: true,
+    get: () => currentSnapshot.view?.scope ?? null,
     configurable: true,
   });
   Object.defineProperty(el, 'locale', { value: 'en', configurable: true });
@@ -55,6 +80,9 @@ function createMockShellElement(): NimiShellElement & {
     configurable: true,
   });
   el.openCenterMock = openCenterMock;
+  el.setMockSnapshot = (next: NimiAppSessionSnapshot) => {
+    currentSnapshot = next;
+  };
   document.body.appendChild(el);
   return el;
 }
@@ -307,6 +335,7 @@ describe('BentoPDF Nimi adaptation', () => {
     abortAllActiveNimiCalls();
     setRequireRuntimeOverride(null);
     window.localStorage.clear();
+    document.body.innerHTML = '';
     vi.restoreAllMocks();
   });
 
@@ -1018,22 +1047,380 @@ describe('BentoPDF Nimi adaptation', () => {
       'Confidential Alice summary'
     );
 
-    // Switch directly to Bob without explicit nextViewKey; even if Bob's read fails,
-    // Alice's notes and opened output must be cleared immediately.
-    const bob = createFakeScope({ viewKey: 'bob-key' });
+    // Switch directly to Bob using Bob's stable viewKey (never ephemeral scope.viewKey);
+    // even if Bob's read fails, Alice's notes and opened output must be cleared immediately.
+    const bob = createFakeScope({ viewKey: 'connection-bob-1' });
     bob.readJsonMock.mockRejectedValueOnce(new Error('network blip'));
-    await store.setScope(bob.scope, null, {
+    await store.setScope(bob.scope, 'bob-view-key', {
       retained: false,
       reason: 'connected',
     });
 
-    expect(store.getSnapshot().viewKey).toBe('bob-key');
+    expect(store.getSnapshot().viewKey).toBe('bob-view-key');
     expect(store.getSnapshot().notes).toEqual([]);
     expect(
       container.querySelector('#nimi-output-body')?.textContent
     ).not.toContain('Confidential Alice summary');
 
+    // Never fall back to ephemeral scope.viewKey if stable viewKey is missing.
+    await store.setScope(bob.scope, null, {
+      retained: false,
+      reason: 'connected',
+    });
+    expect(store.getSnapshot().mode).toBe('local');
+    expect(store.getSnapshot().viewKey).toBeNull();
+
     controller.dispose();
+  });
+
+  it('preserves displayed private PC notes across late-mount (snapshot.view.viewKey !== scope.viewKey), transient disconnect, and reconnect with new ephemeral scope.viewKey', async () => {
+    const aliceStorage = {
+      [NIMI_NOTES_STORAGE_PATH]: {
+        format: 'bentopdf.ai-notes/v1',
+        updatedAt: '2026-12-22T00:00:00.000Z',
+        notes: [
+          {
+            id: 'alice-note-stable',
+            fileName: 'alice-board-deck.pdf',
+            pageCount: 6,
+            mode: 'summarize',
+            title: 'Alice Board Summary',
+            content: 'Private Alice board metrics.',
+            createdAt: '2026-12-22T00:00:00.000Z',
+            updatedAt: '2026-12-22T00:00:00.000Z',
+          },
+        ],
+      },
+    };
+    const conn1 = createFakeScope({
+      viewKey: 'connection-1',
+      storageInitial: aliceStorage,
+    });
+    const identitySignal = new AbortController().signal;
+    const stableViewKey = 'view-alice-stable';
+
+    const shell = createMockShellElement(
+      createSnapshot({
+        identity: {
+          status: 'signed-in',
+          user: { displayName: 'Alice', accountId: 'acct-alice' },
+          viewKey: 'identity-1',
+          signal: identitySignal,
+        },
+        runtime: { status: 'connected', scope: conn1.scope },
+        view: { viewKey: stableViewKey, scope: conn1.scope },
+        webView: { viewKey: stableViewKey, scope: conn1.scope },
+      })
+    );
+
+    const store = new PdfNotesStore();
+    const pendingOps: Array<Promise<void>> = [];
+    const onRevoked = vi.fn();
+    const dispose = observeNimiShellPassive({
+      onScopeChange: ({ scope, viewKey, retained, reason }) => {
+        pendingOps.push(store.setScope(scope, viewKey, { retained, reason }));
+      },
+      onRevoked: () => {
+        onRevoked();
+        store.purgeAuthenticatedCache();
+      },
+      onDisconnected: ({ manual, retained }) => {
+        if (!retained || manual) {
+          store.purgeAuthenticatedCache();
+        }
+      },
+    });
+    await Promise.all(pendingOps.splice(0));
+
+    expect(onRevoked).not.toHaveBeenCalled();
+    expect(store.getSnapshot().mode).toBe('connected');
+    expect(store.getSnapshot().viewKey).toBe(stableViewKey);
+    expect(store.getSnapshot().notes.map((n) => n.id)).toEqual([
+      'alice-note-stable',
+    ]);
+
+    // Mount UI and open Alice's private note in the viewer
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const controller = new NimiAiAssistantController({
+      container,
+      notesStore: store,
+      onBackToTools: vi.fn(),
+    });
+    controller.mount();
+    container
+      .querySelector<HTMLButtonElement>('#nimi-notes-list button')
+      ?.click();
+    expect(container.querySelector('#nimi-output-body')?.textContent).toContain(
+      'Private Alice board metrics.'
+    );
+
+    // Transient disconnect on the same stable view
+    conn1.abortController.abort('transient');
+    const retainedSnap = createSnapshot({
+      identity: {
+        status: 'signed-in',
+        user: { displayName: 'Alice', accountId: 'acct-alice' },
+        viewKey: 'identity-1',
+        signal: identitySignal,
+      },
+      runtime: { status: 'disconnected' },
+      view: { viewKey: stableViewKey, scope: null },
+      webView: { viewKey: stableViewKey, scope: null },
+    });
+    shell.setMockSnapshot(retainedSnap);
+    shell.dispatchEvent(
+      new CustomEvent('nimi:scope-change', {
+        detail: {
+          scope: null,
+          viewKey: stableViewKey,
+          retained: true,
+          reason: 'transient-disconnect',
+        },
+      })
+    );
+    shell.dispatchEvent(
+      new CustomEvent('nimi:disconnected', {
+        detail: { manual: false, retained: true },
+      })
+    );
+    shell.dispatchEvent(
+      new CustomEvent('nimi:state-change', {
+        detail: { snapshot: retainedSnap },
+      })
+    );
+    await Promise.all(pendingOps.splice(0));
+
+    expect(store.getSnapshot().mode).toBe('retained');
+    expect(store.getSnapshot().viewKey).toBe(stableViewKey);
+    expect(store.getSnapshot().notes.map((n) => n.id)).toEqual([
+      'alice-note-stable',
+    ]);
+    expect(container.querySelector('#nimi-output-body')?.textContent).toContain(
+      'Private Alice board metrics.'
+    );
+
+    // Reconnect same view with a NEW ephemeral scope.viewKey ('connection-2')
+    const conn2 = createFakeScope({
+      viewKey: 'connection-2',
+      storageInitial: aliceStorage,
+    });
+    const reconnectedSnap = createSnapshot({
+      identity: {
+        status: 'signed-in',
+        user: { displayName: 'Alice', accountId: 'acct-alice' },
+        viewKey: 'identity-1',
+        signal: identitySignal,
+      },
+      runtime: { status: 'connected', scope: conn2.scope },
+      view: { viewKey: stableViewKey, scope: conn2.scope },
+      webView: { viewKey: stableViewKey, scope: conn2.scope },
+    });
+    shell.setMockSnapshot(reconnectedSnap);
+    shell.dispatchEvent(
+      new CustomEvent('nimi:scope-change', {
+        detail: {
+          scope: conn2.scope,
+          viewKey: stableViewKey,
+          retained: true,
+          reason: 'connected',
+        },
+      })
+    );
+    shell.dispatchEvent(
+      new CustomEvent('nimi:state-change', {
+        detail: { snapshot: reconnectedSnap },
+      })
+    );
+    await Promise.all(pendingOps.splice(0));
+
+    expect(store.getSnapshot().mode).toBe('connected');
+    expect(store.getSnapshot().viewKey).toBe(stableViewKey);
+    expect(store.getSnapshot().notes.map((n) => n.id)).toEqual([
+      'alice-note-stable',
+    ]);
+    expect(container.querySelector('#nimi-output-body')?.textContent).toContain(
+      'Private Alice board metrics.'
+    );
+
+    // Also verify manual Open from Nimi PC via requireNimiRuntime uses snapshot.view.viewKey
+    // rather than ephemeral connection-3 and keeps the displayed PC note intact.
+    const conn3 = createFakeScope({
+      viewKey: 'connection-3',
+      storageInitial: aliceStorage,
+    });
+    const reconnectedSnap3 = createSnapshot({
+      identity: {
+        status: 'signed-in',
+        user: { displayName: 'Alice', accountId: 'acct-alice' },
+        viewKey: 'identity-1',
+        signal: identitySignal,
+      },
+      runtime: { status: 'connected', scope: conn3.scope },
+      view: { viewKey: stableViewKey, scope: conn3.scope },
+      webView: { viewKey: stableViewKey, scope: conn3.scope },
+    });
+    shell.setMockSnapshot(reconnectedSnap3);
+    setRequireRuntimeOverride(async () => ({ ok: true, scope: conn3.scope }));
+    await (
+      controller as unknown as {
+        handleOpenNotesFromNimiPc: () => Promise<void>;
+      }
+    ).handleOpenNotesFromNimiPc();
+
+    expect(store.getSnapshot().viewKey).toBe(stableViewKey);
+    expect(container.querySelector('#nimi-output-body')?.textContent).toContain(
+      'Private Alice board metrics.'
+    );
+
+    // Genuine viewKey switch clears Alice's private notes and displayed output immediately
+    const bobConn = createFakeScope({ viewKey: 'connection-4' });
+    const bobViewKey = 'view-bob-stable';
+    const bobSnap = createSnapshot({
+      identity: {
+        status: 'signed-in',
+        user: { displayName: 'Bob', accountId: 'acct-bob' },
+        viewKey: 'identity-2',
+        signal: new AbortController().signal,
+      },
+      runtime: { status: 'connected', scope: bobConn.scope },
+      view: { viewKey: bobViewKey, scope: bobConn.scope },
+      webView: { viewKey: bobViewKey, scope: bobConn.scope },
+    });
+    shell.setMockSnapshot(bobSnap);
+    shell.dispatchEvent(
+      new CustomEvent('nimi:scope-change', {
+        detail: {
+          scope: bobConn.scope,
+          viewKey: bobViewKey,
+          retained: false,
+          reason: 'connected',
+        },
+      })
+    );
+    await Promise.all(pendingOps.splice(0));
+
+    expect(store.getSnapshot().viewKey).toBe(bobViewKey);
+    expect(store.getSnapshot().notes).toEqual([]);
+    expect(
+      container.querySelector('#nimi-output-body')?.textContent
+    ).not.toContain('Private Alice board metrics.');
+
+    controller.dispose();
+    dispose();
+  });
+
+  it('clears private notes immediately on late-mount when snapshot.revoked is already true', async () => {
+    const store = new PdfNotesStore();
+    const alice = createFakeScope({
+      viewKey: 'connection-1',
+      storageInitial: {
+        [NIMI_NOTES_STORAGE_PATH]: {
+          format: 'bentopdf.ai-notes/v1',
+          updatedAt: '2026-12-22T00:00:00.000Z',
+          notes: [
+            {
+              id: 'alice-revoked-note',
+              fileName: 'secret.pdf',
+              pageCount: 1,
+              mode: 'summarize',
+              title: 'Secret Note',
+              content: 'Must be wiped immediately on late-mount revocation.',
+              createdAt: '2026-12-22T00:00:00.000Z',
+              updatedAt: '2026-12-22T00:00:00.000Z',
+            },
+          ],
+        },
+      },
+    });
+    await store.setScope(alice.scope, 'view-alice-stable', {
+      retained: false,
+      reason: 'connected',
+    });
+    expect(store.getSnapshot().notes).toHaveLength(1);
+
+    createMockShellElement(
+      createSnapshot({
+        identity: { status: 'signed-out' },
+        runtime: { status: 'unavailable' },
+        revoked: true,
+        pendingRevocation: false,
+        view: null,
+        webView: null,
+        issue: {
+          area: 'runtime',
+          message: 'Source paused',
+          reasonCode: 'RUNTIME_CLIENT_SOURCE_PAUSED',
+        },
+      })
+    );
+
+    const onRevoked = vi.fn();
+    const scopeEvents: Array<{
+      viewKey: string | null;
+      retained?: boolean;
+      reason?: string;
+    }> = [];
+    const dispose = observeNimiShellPassive({
+      onScopeChange: ({ scope, viewKey, retained, reason }) => {
+        scopeEvents.push({ viewKey, retained, reason });
+        void store.setScope(scope, viewKey, { retained, reason });
+      },
+      onRevoked: (reasonCode) => {
+        onRevoked(reasonCode);
+        store.purgeAuthenticatedCache();
+      },
+    });
+
+    expect(onRevoked).toHaveBeenCalledTimes(1);
+    expect(onRevoked).toHaveBeenCalledWith('RUNTIME_CLIENT_SOURCE_PAUSED');
+    expect(scopeEvents).toEqual([
+      { viewKey: null, retained: false, reason: 'revoked' },
+    ]);
+    expect(store.getSnapshot().mode).toBe('local');
+    expect(store.getSnapshot().viewKey).toBeNull();
+    expect(store.getSnapshot().notes).toEqual([]);
+
+    dispose();
+  });
+
+  it('never treats snapshot.view === null without snapshot.revoked as revocation', () => {
+    const shell = createMockShellElement(
+      createSnapshot({
+        identity: { status: 'checking' },
+        runtime: { status: 'disconnected' },
+        revoked: false,
+        view: null,
+        webView: null,
+      })
+    );
+
+    const onRevoked = vi.fn();
+    const reasons: Array<string | undefined> = [];
+    const dispose = observeNimiShellPassive({
+      onScopeChange: ({ reason }) => reasons.push(reason),
+      onRevoked,
+    });
+
+    // Transition to signed-out with view === null and revoked === false
+    const signedOutSnap = createSnapshot({
+      identity: { status: 'signed-out' },
+      runtime: { status: 'disconnected', reason: 'signed-out' },
+      revoked: false,
+      view: null,
+      webView: null,
+    });
+    shell.setMockSnapshot(signedOutSnap);
+    shell.dispatchEvent(
+      new CustomEvent('nimi:state-change', {
+        detail: { snapshot: signedOutSnap },
+      })
+    );
+
+    expect(onRevoked).not.toHaveBeenCalled();
+    expect(reasons).not.toContain('revoked');
+
+    dispose();
   });
 
   it('preserves active PDF and prior AI output when user cancels connection-required prompt', async () => {

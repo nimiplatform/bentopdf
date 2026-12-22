@@ -5,6 +5,7 @@ import {
   requireNimiRuntime,
   waitForNimiShell,
   type NimiAppScope,
+  type NimiAppSessionSnapshot,
   type NimiRequireRuntimeOptions,
   type NimiRequireRuntimeReason,
   type NimiRequireRuntimeResult,
@@ -200,6 +201,20 @@ export function isNimiSlotConfigured(slotId: 'main' | 'ocr'): boolean {
   return isNimiSlotReady(getNimiShell()?.getSlotState(slotId));
 }
 
+/**
+ * Returns the stable view identity from App Shell 0.28.0 `snapshot.view.viewKey`.
+ * Never falls back to ephemeral `scope.viewKey` (`connectionKey`).
+ */
+export function getShellStableViewKey(
+  shell: NimiShellElement | null | undefined = getNimiShell()
+): string | null {
+  const snapshot = shell?.snapshot;
+  if (!snapshot || snapshot.revoked) {
+    return null;
+  }
+  return snapshot.view?.viewKey ?? null;
+}
+
 export interface NimiShellObserverHandlers {
   readonly onScopeChange?: (detail: NimiScopeChangePayload) => void;
   readonly onRevoked?: (reasonCode?: string) => void;
@@ -215,6 +230,114 @@ export function observeNimiShellPassive(
 ): () => void {
   let disposed = false;
   let boundShell: NimiShellElement | null = null;
+  let hasEmittedInitial = false;
+  let lastEmittedRevoked = false;
+  let lastScope: NimiAppScope | null = null;
+  let lastViewKey: string | null = null;
+
+  const emitRevoked = (reasonCode?: string): void => {
+    abortAllActiveNimiCalls();
+    if (lastEmittedRevoked) {
+      return;
+    }
+    lastEmittedRevoked = true;
+    hasEmittedInitial = true;
+    lastScope = null;
+    lastViewKey = null;
+    handlers.onRevoked?.(reasonCode);
+    handlers.onScopeChange?.({
+      scope: null,
+      viewKey: null,
+      retained: false,
+      reason: 'revoked',
+    });
+  };
+
+  const reconcileSnapshot = (snapshot: NimiAppSessionSnapshot): void => {
+    if (snapshot.revoked) {
+      emitRevoked(snapshot.issue?.reasonCode);
+      return;
+    }
+
+    lastEmittedRevoked = false;
+    const view = snapshot.view ?? null;
+    const nextScope = view?.scope ?? null;
+    const nextViewKey = view?.viewKey ?? null;
+
+    if (
+      hasEmittedInitial &&
+      nextScope === lastScope &&
+      nextViewKey === lastViewKey
+    ) {
+      return;
+    }
+
+    let retained: boolean;
+    let reason: NimiScopeChangeReason | undefined;
+    if (nextScope !== null) {
+      retained = nextViewKey !== null && nextViewKey === lastViewKey;
+      reason = 'connected';
+    } else if (snapshot.identity.status === 'signed-out') {
+      retained = false;
+      reason = 'signed-out';
+    } else if (
+      snapshot.runtime.status === 'disconnected' &&
+      snapshot.runtime.reason === 'manual-disconnect'
+    ) {
+      retained = false;
+      reason = 'manual-disconnect';
+    } else if (
+      nextViewKey !== null &&
+      (lastViewKey === null || nextViewKey === lastViewKey)
+    ) {
+      retained = true;
+      reason = 'transient-disconnect';
+    } else if (lastViewKey !== null) {
+      retained = false;
+      reason = 'session-changed';
+    } else {
+      retained = true;
+      reason = undefined;
+    }
+
+    if (!nextScope) {
+      abortAllActiveNimiCalls();
+    }
+    hasEmittedInitial = true;
+    lastScope = nextScope;
+    lastViewKey = nextViewKey;
+    handlers.onScopeChange?.({
+      scope: nextScope,
+      viewKey: nextViewKey,
+      retained,
+      ...(reason ? { reason } : {}),
+    });
+  };
+
+  const handleReady = (event: Event) => {
+    const detail = (
+      event as CustomEvent<{
+        readonly shell?: NimiShellElement;
+        readonly snapshot?: NimiAppSessionSnapshot;
+      }>
+    ).detail;
+    const snapshot = detail?.snapshot ?? boundShell?.snapshot;
+    if (snapshot) {
+      reconcileSnapshot(snapshot);
+    }
+  };
+
+  const handleStateChange = (event: Event) => {
+    const detail = (
+      event as CustomEvent<{
+        readonly snapshot?: NimiAppSessionSnapshot;
+      }>
+    ).detail;
+    const snapshot = detail?.snapshot ?? boundShell?.snapshot;
+    if (snapshot) {
+      reconcileSnapshot(snapshot);
+    }
+  };
 
   const handleScopeChange = (event: Event) => {
     const detail = (
@@ -225,29 +348,62 @@ export function observeNimiShellPassive(
         readonly reason?: NimiScopeChangeReason;
       }>
     ).detail;
+    const snapshot = boundShell?.snapshot;
+    if (snapshot?.revoked || detail?.reason === 'revoked') {
+      emitRevoked(snapshot?.issue?.reasonCode);
+      return;
+    }
+
+    const snapshotView = snapshot?.view ?? null;
     const scope = detail?.scope ?? null;
+
+    // Validate stable viewKey against shell.snapshot.view; never fall back to ephemeral scope.viewKey.
+    let viewKey: string | null = null;
+    if (scope !== null) {
+      if (snapshotView && snapshotView.scope === scope) {
+        viewKey = snapshotView.viewKey;
+      } else if (
+        typeof detail?.viewKey === 'string' &&
+        detail.viewKey.length > 0
+      ) {
+        viewKey = detail.viewKey;
+      } else if (snapshotView) {
+        viewKey = snapshotView.viewKey;
+      }
+    } else {
+      const explicitClear =
+        detail?.retained === false ||
+        detail?.reason === 'signed-out' ||
+        detail?.reason === 'manual-disconnect' ||
+        detail?.reason === 'session-changed';
+      if (explicitClear) {
+        viewKey = null;
+      } else if (detail && 'viewKey' in detail) {
+        viewKey = detail.viewKey ?? null;
+      } else {
+        viewKey = snapshotView?.viewKey ?? null;
+      }
+    }
+
     if (!scope) {
       abortAllActiveNimiCalls();
     }
+    lastEmittedRevoked = false;
+    hasEmittedInitial = true;
+    lastScope = scope;
+    lastViewKey = viewKey;
     handlers.onScopeChange?.({
       scope,
-      viewKey: detail?.viewKey ?? scope?.viewKey ?? null,
+      viewKey,
       retained: detail?.retained,
       reason: detail?.reason,
     });
   };
 
   const handleRevoked = (event: Event) => {
-    abortAllActiveNimiCalls();
     const detail = (event as CustomEvent<{ readonly reasonCode?: string }>)
       .detail;
-    handlers.onRevoked?.(detail?.reasonCode);
-    handlers.onScopeChange?.({
-      scope: null,
-      viewKey: null,
-      retained: false,
-      reason: 'revoked',
-    });
+    emitRevoked(detail?.reasonCode ?? boundShell?.snapshot?.issue?.reasonCode);
   };
 
   const handleDisconnected = (event: Event) => {
@@ -261,33 +417,47 @@ export function observeNimiShellPassive(
     const manual = Boolean(detail?.manual);
     const retained = detail?.retained ?? !manual;
     handlers.onDisconnected?.({ manual, retained });
-    handlers.onScopeChange?.({
-      scope: null,
-      viewKey: null,
-      retained,
-      reason: manual
-        ? 'manual-disconnect'
-        : retained
-          ? 'transient-disconnect'
-          : 'session-changed',
-    });
+
+    const nextViewKey = retained
+      ? (boundShell?.snapshot?.view?.viewKey ?? lastViewKey)
+      : null;
+    if (lastScope !== null || (!retained && lastViewKey !== null)) {
+      lastScope = null;
+      lastViewKey = nextViewKey;
+      handlers.onScopeChange?.({
+        scope: null,
+        viewKey: nextViewKey,
+        retained,
+        reason: manual
+          ? 'manual-disconnect'
+          : retained
+            ? 'transient-disconnect'
+            : 'session-changed',
+      });
+    }
   };
 
   const attach = (shell: NimiShellElement) => {
     if (disposed || boundShell === shell) return;
     boundShell = shell;
+    shell.addEventListener('nimi:ready', handleReady);
+    shell.addEventListener('nimi:state-change', handleStateChange);
     shell.addEventListener('nimi:scope-change', handleScopeChange);
     shell.addEventListener('nimi:revoked', handleRevoked);
     shell.addEventListener('nimi:disconnected', handleDisconnected);
 
     // Emit initial passive snapshot without triggering any prompt.
-    const scope = shell.scope ?? null;
-    handlers.onScopeChange?.({
-      scope,
-      viewKey: scope?.viewKey ?? null,
-      retained: true,
-      ...(scope ? { reason: 'connected' as const } : {}),
-    });
+    const snapshot = shell.snapshot;
+    if (snapshot) {
+      reconcileSnapshot(snapshot);
+    } else {
+      hasEmittedInitial = true;
+      handlers.onScopeChange?.({
+        scope: null,
+        viewKey: null,
+        retained: true,
+      });
+    }
   };
 
   const existing = getNimiShell();
@@ -304,6 +474,8 @@ export function observeNimiShellPassive(
   return () => {
     disposed = true;
     if (boundShell) {
+      boundShell.removeEventListener('nimi:ready', handleReady);
+      boundShell.removeEventListener('nimi:state-change', handleStateChange);
       boundShell.removeEventListener('nimi:scope-change', handleScopeChange);
       boundShell.removeEventListener('nimi:revoked', handleRevoked);
       boundShell.removeEventListener('nimi:disconnected', handleDisconnected);

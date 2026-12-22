@@ -246,6 +246,17 @@ export class PdfNotesStore {
   ): Promise<void> {
     if (!nextScope || nextScope.signal.aborted) {
       if (isTransientScopeLoss(options)) {
+        const stableTransientKey = nextViewKey?.trim() || null;
+        if (
+          this.viewKey !== null &&
+          stableTransientKey !== null &&
+          this.viewKey !== stableTransientKey
+        ) {
+          this.resetAuthenticatedState();
+          this.viewKey = stableTransientKey;
+        } else if (this.viewKey === null && stableTransientKey !== null) {
+          this.viewKey = stableTransientKey;
+        }
         this.scope = null;
         this.emit();
         return;
@@ -256,11 +267,17 @@ export class PdfNotesStore {
       return;
     }
 
-    const resolvedViewKey = nextViewKey ?? nextScope.viewKey;
+    // NEVER use ephemeral nextScope.viewKey (connectionKey) as persistent account identity.
+    const resolvedViewKey = nextViewKey?.trim() || null;
+    if (resolvedViewKey === null) {
+      this.resetAuthenticatedState();
+      this.guestNotes = readGuestNotesFromLocalStorage();
+      this.emit();
+      return;
+    }
+
     const switchingAccount =
-      this.viewKey !== null &&
-      resolvedViewKey !== null &&
-      this.viewKey !== resolvedViewKey;
+      this.viewKey !== null && this.viewKey !== resolvedViewKey;
     if (switchingAccount) {
       this.resetAuthenticatedState();
     }
@@ -338,11 +355,15 @@ export class PdfNotesStore {
     };
 
     if (this.scope && !this.scope.signal.aborted) {
+      const activeScope = this.scope;
       const nextNotes = trimNotesToBudget([
         note,
         ...this.authenticatedNotes.filter((item) => item.id !== note.id),
       ]);
-      await this.writeAuthenticatedNotes(this.scope, nextNotes);
+      await this.writeAuthenticatedNotes(activeScope, nextNotes);
+      if (this.scope !== activeScope || activeScope.signal.aborted) {
+        return { savedTo: 'connected', note };
+      }
       this.authenticatedNotes = nextNotes;
       this.lastSyncError = null;
       this.emit();
@@ -361,19 +382,23 @@ export class PdfNotesStore {
 
   async deleteNote(noteId: string): Promise<void> {
     if (this.scope && !this.scope.signal.aborted) {
+      const activeScope = this.scope;
       const nextNotes = this.authenticatedNotes.filter(
         (item) => item.id !== noteId
       );
       if (nextNotes.length === 0) {
         try {
-          await this.scope.client.storage.removeJson(NIMI_NOTES_STORAGE_PATH);
+          await activeScope.client.storage.removeJson(NIMI_NOTES_STORAGE_PATH);
         } catch (error) {
           if (!isNimiStorageNotFoundError(error)) {
             throw error;
           }
         }
       } else {
-        await this.writeAuthenticatedNotes(this.scope, nextNotes);
+        await this.writeAuthenticatedNotes(activeScope, nextNotes);
+      }
+      if (this.scope !== activeScope || activeScope.signal.aborted) {
+        return;
       }
       this.authenticatedNotes = nextNotes;
       this.lastSyncError = null;

@@ -13,6 +13,7 @@ import {
   type ExtractedLocalPdf,
 } from './pdf-extractor.js';
 import {
+  getShellStableViewKey,
   guardNimiRuntime,
   runNimiDocumentOcr,
   streamPdfAiAction,
@@ -1033,10 +1034,19 @@ export class NimiAiAssistantController {
           this.showStatus('Nimi storage unavailable.', 'error');
           return;
         }
-        await this.notesStore.setScope(guard.scope, guard.scope.viewKey, {
-          retained: true,
+        const previousViewKey = this.notesStore.getSnapshot().viewKey;
+        const stableViewKey = getShellStableViewKey();
+        if (!stableViewKey) {
+          this.showStatus('Nimi storage unavailable.', 'error');
+          return;
+        }
+        await this.notesStore.setScope(guard.scope, stableViewKey, {
+          retained: stableViewKey === previousViewKey,
           reason: 'connected',
         });
+        if (!this.activeOutput.trim()) {
+          return;
+        }
       }
 
       const result = await this.notesStore.saveNote({
@@ -1078,8 +1088,14 @@ export class NimiAiAssistantController {
       this.showStatus('Nimi storage unavailable.', 'error');
       return;
     }
-    await this.notesStore.setScope(guard.scope, guard.scope.viewKey, {
-      retained: true,
+    const previousViewKey = this.notesStore.getSnapshot().viewKey;
+    const stableViewKey = getShellStableViewKey();
+    if (!stableViewKey) {
+      this.showStatus('Nimi storage unavailable.', 'error');
+      return;
+    }
+    await this.notesStore.setScope(guard.scope, stableViewKey, {
+      retained: stableViewKey === previousViewKey,
       reason: 'connected',
     });
   }
@@ -1101,10 +1117,19 @@ export class NimiAiAssistantController {
           this.showStatus('Nimi storage unavailable.', 'error');
           return;
         }
-        await this.notesStore.setScope(guard.scope, guard.scope.viewKey, {
-          retained: true,
+        const previousViewKey = this.notesStore.getSnapshot().viewKey;
+        const stableViewKey = getShellStableViewKey();
+        if (!stableViewKey) {
+          this.showStatus('Nimi storage unavailable.', 'error');
+          return;
+        }
+        await this.notesStore.setScope(guard.scope, stableViewKey, {
+          retained: stableViewKey === previousViewKey,
           reason: 'connected',
         });
+        if (previousViewKey !== null && stableViewKey !== previousViewKey) {
+          return;
+        }
       }
       await this.notesStore.deleteNote(noteId);
     } catch (error) {
