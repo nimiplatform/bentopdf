@@ -705,88 +705,91 @@ const init = async () => {
     renderFavorites();
     updateFavoritesHint();
 
-    searchBar.addEventListener('input', () => {
-      // @ts-expect-error TS(2339) FIXME: Property 'value' does not exist on type 'HTMLEleme... Remove this comment to see the full error message
-      const searchTerm = searchBar.value.toLowerCase().trim();
-      closeFavoriteMenu();
-      const categoryGroups = dom.toolGrid.querySelectorAll(
-        ':scope > .category-group'
-      );
+    if (searchBar) {
+      searchBar.addEventListener('input', () => {
+        // @ts-expect-error TS(2339) FIXME: Property 'value' does not exist on type 'HTMLEleme... Remove this comment to see the full error message
+        const searchTerm = searchBar.value.toLowerCase().trim();
+        closeFavoriteMenu();
+        const categoryGroups = dom.toolGrid.querySelectorAll(
+          ':scope > .category-group'
+        );
 
-      if (!searchTerm) {
-        searchResultsContainer.classList.add('hidden');
-        searchResultsContainer.innerHTML = '';
+        if (!searchTerm) {
+          searchResultsContainer.classList.add('hidden');
+          searchResultsContainer.innerHTML = '';
+          categoryGroups.forEach((group) => {
+            (group as HTMLElement).style.display = '';
+            const toolCards = group.querySelectorAll('.tool-card');
+            toolCards.forEach((card) => {
+              (card as HTMLElement).style.display = '';
+            });
+          });
+          return;
+        }
+
         categoryGroups.forEach((group) => {
-          (group as HTMLElement).style.display = '';
-          const toolCards = group.querySelectorAll('.tool-card');
+          (group as HTMLElement).style.display = 'none';
+        });
+
+        searchResultsContainer.innerHTML = '';
+        searchResultsContainer.classList.remove('hidden');
+
+        const seenToolIds = new Set<string>();
+        const allTools: HTMLElement[] = [];
+
+        categoryGroups.forEach((group) => {
+          const toolCards = Array.from(group.querySelectorAll('.tool-card'));
+
           toolCards.forEach((card) => {
-            (card as HTMLElement).style.display = '';
+            const toolName = (
+              card.querySelector('h3')?.textContent || ''
+            ).toLowerCase();
+            const toolSubtitle = (
+              card.querySelector('p')?.textContent || ''
+            ).toLowerCase();
+            const toolHref =
+              (card as HTMLAnchorElement).href ||
+              (card as HTMLElement).dataset.toolId ||
+              '';
+
+            const toolId =
+              toolHref.split('/').pop()?.replace('.html', '') || toolName;
+
+            const isMatch =
+              toolName.includes(searchTerm) ||
+              toolSubtitle.includes(searchTerm);
+            const isDuplicate = seenToolIds.has(toolId);
+
+            if (isMatch && !isDuplicate) {
+              seenToolIds.add(toolId);
+              allTools.push(
+                (card.closest('.tool-tile') ?? card).cloneNode(
+                  true
+                ) as HTMLElement
+              );
+            }
           });
         });
-        return;
-      }
 
-      categoryGroups.forEach((group) => {
-        (group as HTMLElement).style.display = 'none';
-      });
-
-      searchResultsContainer.innerHTML = '';
-      searchResultsContainer.classList.remove('hidden');
-
-      const seenToolIds = new Set<string>();
-      const allTools: HTMLElement[] = [];
-
-      categoryGroups.forEach((group) => {
-        const toolCards = Array.from(group.querySelectorAll('.tool-card'));
-
-        toolCards.forEach((card) => {
-          const toolName = (
-            card.querySelector('h3')?.textContent || ''
-          ).toLowerCase();
-          const toolSubtitle = (
-            card.querySelector('p')?.textContent || ''
-          ).toLowerCase();
-          const toolHref =
-            (card as HTMLAnchorElement).href ||
-            (card as HTMLElement).dataset.toolId ||
-            '';
-
-          const toolId =
-            toolHref.split('/').pop()?.replace('.html', '') || toolName;
-
-          const isMatch =
-            toolName.includes(searchTerm) || toolSubtitle.includes(searchTerm);
-          const isDuplicate = seenToolIds.has(toolId);
-
-          if (isMatch && !isDuplicate) {
-            seenToolIds.add(toolId);
-            allTools.push(
-              (card.closest('.tool-tile') ?? card).cloneNode(
-                true
-              ) as HTMLElement
-            );
-          }
+        allTools.forEach((tool) => {
+          searchResultsContainer.appendChild(tool);
         });
+
+        createIcons({ icons });
       });
 
-      allTools.forEach((tool) => {
-        searchResultsContainer.appendChild(tool);
+      window.addEventListener('keydown', function (e) {
+        const key = e.key.toLowerCase();
+        const isMac = navigator.userAgent.toUpperCase().includes('MAC');
+        const isCtrlK = e.ctrlKey && key === 'k';
+        const isCmdK = isMac && e.metaKey && key === 'k';
+
+        if (isCtrlK || isCmdK) {
+          e.preventDefault();
+          searchBar.focus();
+        }
       });
-
-      createIcons({ icons });
-    });
-
-    window.addEventListener('keydown', function (e) {
-      const key = e.key.toLowerCase();
-      const isMac = navigator.userAgent.toUpperCase().includes('MAC');
-      const isCtrlK = e.ctrlKey && key === 'k';
-      const isCmdK = isMac && e.metaKey && key === 'k';
-
-      if (isCtrlK || isCmdK) {
-        e.preventDefault();
-        searchBar.focus();
-      }
-    });
+    }
 
     dom.toolGrid.addEventListener('click', (event) => {
       // All tools now use href and navigate directly - no modal handling needed
@@ -1638,4 +1641,15 @@ const init = async () => {
   rewriteLinks();
 };
 
-window.addEventListener('load', init);
+let initStarted = false;
+const runInitOnce = (): void => {
+  if (initStarted) return;
+  initStarted = true;
+  void init();
+};
+
+if (typeof document !== 'undefined' && document.readyState === 'complete') {
+  runInitOnce();
+} else if (typeof window !== 'undefined') {
+  window.addEventListener('load', runInitOnce, { once: true });
+}

@@ -34,7 +34,9 @@ export function applyFullWidthMode(enabled: boolean) {
 // Auto-initialize on DOM load
 if (typeof document !== 'undefined') {
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initFullWidthMode);
+    document.addEventListener('DOMContentLoaded', initFullWidthMode, {
+      once: true,
+    });
   } else {
     initFullWidthMode();
   }

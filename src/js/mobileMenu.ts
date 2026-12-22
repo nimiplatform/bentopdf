@@ -1,4 +1,4 @@
-document.addEventListener('DOMContentLoaded', () => {
+const initMobileMenu = () => {
   const mobileMenuButton = document.getElementById('mobile-menu-button');
   const mobileMenu = document.getElementById('mobile-menu');
   const menuIcon = document.getElementById('menu-icon');
@@ -96,4 +96,14 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
   }
-});
+};
+
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initMobileMenu, {
+      once: true,
+    });
+  } else {
+    initMobileMenu();
+  }
+}

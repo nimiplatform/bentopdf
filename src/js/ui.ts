@@ -16,37 +16,97 @@ import { t, trText } from './i18n/i18n';
 import type { FileInputOptions } from '@/types';
 import './utils/setup-pdf-worker.js';
 
-// Centralizing DOM element selection
+// Centralizing DOM element selection via live getters so dynamically mounted
+// tool views (which replace #home-shell-root with #tool-page-host) always
+// resolve current in-document elements rather than stale detached references.
 export const dom = {
-  gridView: document.getElementById('grid-view'),
-  toolGrid: document.getElementById('tool-grid'),
-  toolInterface: document.getElementById('tool-interface'),
-  toolContent: document.getElementById('tool-content'),
-  backToGridBtn: document.getElementById('back-to-grid'),
-  loaderModal: document.getElementById('loader-modal'),
-  loaderText: document.getElementById('loader-text'),
-  alertModal: document.getElementById('alert-modal'),
-  alertTitle: document.getElementById('alert-title'),
-  alertMessage: document.getElementById('alert-message'),
-  alertOkBtn: document.getElementById('alert-ok'),
-  heroSection: document.getElementById('hero-section'),
-  featuresSection: document.getElementById('features-section'),
-  toolsHeader: document.getElementById('tools-header'),
-  dividers: document.querySelectorAll('.section-divider'),
-  hideSections: document.querySelectorAll('.hide-section'),
-  shortcutsModal: document.getElementById('shortcuts-modal'),
-  closeShortcutsModalBtn: document.getElementById('close-shortcuts-modal'),
-  shortcutsList: document.getElementById('shortcuts-list'),
-  shortcutSearch: document.getElementById('shortcut-search'),
-  resetShortcutsBtn: document.getElementById('reset-shortcuts-btn'),
-  importShortcutsBtn: document.getElementById('import-shortcuts-btn'),
-  exportShortcutsBtn: document.getElementById('export-shortcuts-btn'),
-  openShortcutsBtn: document.getElementById('open-shortcuts-btn'),
-  warningModal: document.getElementById('warning-modal'),
-  warningTitle: document.getElementById('warning-title'),
-  warningMessage: document.getElementById('warning-message'),
-  warningCancelBtn: document.getElementById('warning-cancel-btn'),
-  warningConfirmBtn: document.getElementById('warning-confirm-btn'),
+  get gridView() {
+    return document.getElementById('grid-view');
+  },
+  get toolGrid() {
+    return document.getElementById('tool-grid');
+  },
+  get toolInterface() {
+    return document.getElementById('tool-interface');
+  },
+  get toolContent() {
+    return document.getElementById('tool-content');
+  },
+  get backToGridBtn() {
+    return document.getElementById('back-to-grid');
+  },
+  get loaderModal() {
+    return document.getElementById('loader-modal');
+  },
+  get loaderText() {
+    return document.getElementById('loader-text');
+  },
+  get alertModal() {
+    return document.getElementById('alert-modal');
+  },
+  get alertTitle() {
+    return document.getElementById('alert-title');
+  },
+  get alertMessage() {
+    return document.getElementById('alert-message');
+  },
+  get alertOkBtn() {
+    return document.getElementById('alert-ok');
+  },
+  get heroSection() {
+    return document.getElementById('hero-section');
+  },
+  get featuresSection() {
+    return document.getElementById('features-section');
+  },
+  get toolsHeader() {
+    return document.getElementById('tools-header');
+  },
+  get dividers() {
+    return document.querySelectorAll('.section-divider');
+  },
+  get hideSections() {
+    return document.querySelectorAll('.hide-section');
+  },
+  get shortcutsModal() {
+    return document.getElementById('shortcuts-modal');
+  },
+  get closeShortcutsModalBtn() {
+    return document.getElementById('close-shortcuts-modal');
+  },
+  get shortcutsList() {
+    return document.getElementById('shortcuts-list');
+  },
+  get shortcutSearch() {
+    return document.getElementById('shortcut-search');
+  },
+  get resetShortcutsBtn() {
+    return document.getElementById('reset-shortcuts-btn');
+  },
+  get importShortcutsBtn() {
+    return document.getElementById('import-shortcuts-btn');
+  },
+  get exportShortcutsBtn() {
+    return document.getElementById('export-shortcuts-btn');
+  },
+  get openShortcutsBtn() {
+    return document.getElementById('open-shortcuts-btn');
+  },
+  get warningModal() {
+    return document.getElementById('warning-modal');
+  },
+  get warningTitle() {
+    return document.getElementById('warning-title');
+  },
+  get warningMessage() {
+    return document.getElementById('warning-message');
+  },
+  get warningCancelBtn() {
+    return document.getElementById('warning-cancel-btn');
+  },
+  get warningConfirmBtn() {
+    return document.getElementById('warning-confirm-btn');
+  },
 };
 
 export const showLoader = (text = t('common.loading'), progress?: number) => {
@@ -119,10 +179,10 @@ export const showAlert = (
   if (dom.alertMessage) dom.alertMessage.textContent = trText(message);
   if (dom.alertModal) dom.alertModal.classList.remove('hidden');
 
-  if (dom.alertOkBtn) {
-    const newOkBtn = dom.alertOkBtn.cloneNode(true) as HTMLElement;
-    dom.alertOkBtn.replaceWith(newOkBtn);
-    dom.alertOkBtn = newOkBtn;
+  const alertOkBtn = dom.alertOkBtn;
+  if (alertOkBtn) {
+    const newOkBtn = alertOkBtn.cloneNode(true) as HTMLElement;
+    alertOkBtn.replaceWith(newOkBtn);
 
     newOkBtn.addEventListener('click', () => {
       hideAlert();

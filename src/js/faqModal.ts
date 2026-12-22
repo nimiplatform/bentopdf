@@ -1,4 +1,4 @@
-document.addEventListener('DOMContentLoaded', () => {
+const initFaqModal = () => {
   const modal = document.getElementById('faq-modal');
   const openBtn = document.getElementById('faq-open-btn');
   const closeBtn = document.getElementById('faq-close-btn');
@@ -28,4 +28,12 @@ document.addEventListener('DOMContentLoaded', () => {
       setOpen(false);
     }
   });
-});
+};
+
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initFaqModal, { once: true });
+  } else {
+    initFaqModal();
+  }
+}

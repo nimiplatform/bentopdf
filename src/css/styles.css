@@ -1372,9 +1372,10 @@ details > summary .icon {
 }
 
 /* ---- Cross-document page transitions ---- */
-
+/* Disabled for Nimi single-entry dynamic tool routing (?tool=<id>) to prevent
+   Chromium MPA ViewTransition InvalidStateError aborts on dynamic tool mount. */
 @view-transition {
-  navigation: auto;
+  navigation: none;
 }
 
 ::view-transition-old(root) {
