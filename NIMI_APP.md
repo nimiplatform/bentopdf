@@ -33,4 +33,4 @@ All AI routing and credentials are managed by Nimi Center on your Nimi PC. Bento
 
 - Adapted repository: https://github.com/nimiplatform/bentopdf
 - Upstream project (AGPL-3.0): https://github.com/alam00000/bentopdf
-- Issues and support: https://github.com/nimiplatform/bentopdf/issues
+- Issues and support: [Nimi Issues](https://github.com/nimiplatform/nimi/issues)

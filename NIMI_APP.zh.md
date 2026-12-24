@@ -33,4 +33,4 @@ BentoPDF 是一款面向 Nimi 桌面端与 Hosted Web 的隐私优先本地 PDF 
 
 - Nimi 适配仓库：https://github.com/nimiplatform/bentopdf
 - 上游开源项目（AGPL-3.0）：https://github.com/alam00000/bentopdf
-- 问题反馈与支持：https://github.com/nimiplatform/bentopdf/issues
+- 问题反馈与支持：[Nimi Issues](https://github.com/nimiplatform/nimi/issues)
